@@ -82,10 +82,12 @@ apiRouter.post('/websites/ping-all', async (req: Request, res: Response) => {
         });
         clearTimeout(timeout);
         const latency = Date.now() - start;
+        const isHealthy = response.status < 400;
+        const healthStatus = isHealthy ? 'healthy' : response.status === 404 ? 'down' : 'degraded';
         site.health = {
-          status: response.status < 400 ? 'healthy' : 'degraded',
+          status: healthStatus,
           latencyMs: latency,
-          uptimePercentage: 99.96,
+          uptimePercentage: isHealthy ? 99.96 : 0,
           lastChecked: new Date().toISOString(),
           httpStatus: response.status
         };

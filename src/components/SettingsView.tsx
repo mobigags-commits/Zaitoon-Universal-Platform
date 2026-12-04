@@ -46,7 +46,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang }) => {
             </span>
           </div>
           <p className="text-neutral-300 leading-relaxed">
-            Stateless microservice auto-scaling across Asia-East1 region. Handles versioned REST API traffic from all 9 Vercel frontends.
+            Stateless microservice auto-scaling across Asia-East1 region. Handles versioned REST API traffic from all registered Vercel and Cloud Run frontends.
           </p>
           <div className="p-3 bg-[#121C14] rounded-xl font-mono text-[11px] text-neutral-400 space-y-1">
             <div>Region: <span className="text-white">asia-east1 (Taiwan)</span></div>
@@ -125,13 +125,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang }) => {
         </h2>
         <div className="space-y-2 text-neutral-300 leading-relaxed">
           <p>
-            1. <strong>All 9 Frontend Websites:</strong> Remain hosted on Vercel with zero downtime. Connect to Zaitoon Core API using the Client Integration SDK.
+            1. <strong>Existing Frontend Websites:</strong> Remain hosted on Vercel and Cloud Run with zero downtime. Connect to Zaitoon Core API using the Client Integration SDK.
           </p>
           <p>
             2. <strong>Zaitoon Master Admin:</strong> Deployed as a dedicated high-security portal on Vercel or Cloud Run.
           </p>
           <p>
-            3. <strong>Zaitoon Core API:</strong> Running on Google Cloud Run with unified CORS headers allowing all 9 verified domains.
+            3. <strong>Zaitoon Core API:</strong> Running on Google Cloud Run with unified CORS headers allowing all verified domains.
           </p>
         </div>
       </div>

@@ -65,14 +65,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </span>
               <span className="text-xs text-emerald-400 flex items-center gap-1 font-mono">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                9 Vercel Frontends Attached
+                {activeCount}/{websites.length} Websites Active
               </span>
             </div>
             <h1 className="text-2xl lg:text-3xl font-extrabold text-white tracking-tight">
               {t.controlCenter}
             </h1>
             <p className="text-sm text-neutral-300 max-w-2xl leading-relaxed">
-              Zaitoon Universal Platform connects and orchestrates all 9 production Vercel web applications with central PostgreSQL persistence, Cloud Firestore real-time projections, and automated multi-tenant isolation.
+              Zaitoon Universal Platform connects and orchestrates all {websites.length} registered production web applications with central PostgreSQL persistence, Cloud Firestore real-time projections, and automated multi-tenant isolation.
             </p>
           </div>
 
@@ -83,7 +83,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#283E2D] hover:bg-[#33503A] border border-[#3D6146] text-xs font-semibold text-emerald-300 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
             >
               <Activity className={`w-4 h-4 ${isPinging ? 'animate-spin text-[#D4AF37]' : ''}`} />
-              <span>{isPinging ? 'Pinging 9 Websites...' : t.runHealthPing}</span>
+              <span>{isPinging ? `Pinging ${websites.length} Websites...` : t.runHealthPing}</span>
             </button>
 
             <button
@@ -227,7 +227,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               <Globe className="w-5 h-5 text-[#D4AF37]" />
-              Zaitoon Connected Websites Network (All 9 Verified)
+              Zaitoon Connected Websites Network ({activeCount} Connected, {websites.length} Registered)
             </h2>
             <p className="text-xs text-neutral-400">
               Live monitoring, response times, and isolated tenant partitions for every connected platform.
@@ -256,13 +256,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </span>
                     <span
                       className={`flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                        isHealthy
+                        isHealthy && site.status === 'active'
                           ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                          : site.status === 'disconnected' || site.health.status === 'down'
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                           : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
                       }`}
                     >
-                      <span className={`w-1.5 h-1.5 rounded-full ${isHealthy ? 'bg-emerald-400' : 'bg-rose-400'}`}></span>
-                      {isHealthy ? `${site.health.latencyMs}ms` : 'Degraded'}
+                      <span className={`w-1.5 h-1.5 rounded-full ${isHealthy && site.status === 'active' ? 'bg-emerald-400' : 'bg-amber-400'}`}></span>
+                      {isHealthy && site.status === 'active'
+                        ? `${site.health.latencyMs}ms`
+                        : site.health.httpStatus === 404
+                        ? '404 • Awaiting Source'
+                        : 'Degraded'}
                     </span>
                   </div>
 

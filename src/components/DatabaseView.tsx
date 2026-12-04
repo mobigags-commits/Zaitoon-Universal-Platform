@@ -48,7 +48,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
   };
 
   const tables = [
-    { name: 'zaitoon_websites', rows: 9, size: '64 KB', desc: 'Central registry of all 9 connected websites and future additions' },
+    { name: 'zaitoon_websites', rows: 11, size: '72 KB', desc: 'Central registry of all connected/registered websites and future additions' },
     { name: 'zaitoon_submissions', rows: 5, size: '128 KB', desc: 'Multi-tenant form records, leads, admissions, bookings' },
     { name: 'zaitoon_orders', rows: 3, size: '48 KB', desc: 'Financial transactions, decor bookings, escrow milestones' },
     { name: 'zaitoon_users', rows: 4, size: '32 KB', desc: 'Firebase Auth & PostgreSQL centralized credentials & roles' },

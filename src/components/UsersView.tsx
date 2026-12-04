@@ -119,7 +119,7 @@ export const UsersView: React.FC<UsersViewProps> = ({
                     <td className="py-3.5 px-4">
                       {isSuper || u.assignedWebsites.includes('*') ? (
                         <span className="text-emerald-400 font-semibold text-[11px] flex items-center gap-1">
-                          <Globe className="w-3 h-3" /> All 9+ Network Websites
+                          <Globe className="w-3 h-3" /> All Network Websites ({websites.length})
                         </span>
                       ) : (
                         <span className="text-neutral-300 font-mono text-[11px]">

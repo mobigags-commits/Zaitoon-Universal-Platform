@@ -61,6 +61,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
     { id: 'higher_education', label: 'World Degrees & Diplomas' },
     { id: 'ecommerce', label: 'E-Commerce & Community' },
     { id: 'real_estate', label: 'Real Estate & Properties' },
+    { id: 'custom', label: 'Custom / Cloud Run Apps' },
   ];
 
   const filtered = websites.filter((site) => {
@@ -95,7 +96,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
             {t.connectedWebsites}
           </h1>
           <p className="text-xs text-neutral-400">
-            Manage all 9 verified production platforms and expand with unlimited future websites.
+            Manage all {websites.length} registered platforms and expand with unlimited future websites.
           </p>
         </div>
 
@@ -143,6 +144,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
           >
             <option value="all" className="bg-[#18261A] text-white">All Statuses</option>
             <option value="active" className="bg-[#18261A] text-white">Active</option>
+            <option value="disconnected" className="bg-[#18261A] text-white">Disconnected / Pending Source</option>
             <option value="maintenance" className="bg-[#18261A] text-white">Maintenance</option>
             <option value="suspended" className="bg-[#18261A] text-white">Suspended</option>
           </select>
@@ -207,12 +209,18 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   {site.description}
                 </p>
 
+                {site.auditNote && (
+                  <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-snug">
+                    {site.auditNote}
+                  </div>
+                )}
+
                 {/* Telemetry pill */}
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#263A29] text-[11px]">
                   <div className="bg-[#1E2E21] p-2 rounded-lg">
                     <span className="text-neutral-400 block text-[10px] uppercase">Latency / Uptime</span>
                     <span className="font-semibold text-white">
-                      {isHealthy ? `${site.health.latencyMs}ms` : 'Offline'} ({site.health.uptimePercentage}%)
+                      {isHealthy ? `${site.health.latencyMs}ms` : `HTTP ${site.health.httpStatus || 'Err'}`} ({site.health.uptimePercentage}%)
                     </span>
                   </div>
                   <div className="bg-[#1E2E21] p-2 rounded-lg">

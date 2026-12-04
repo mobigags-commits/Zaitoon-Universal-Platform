@@ -104,7 +104,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
             {t.clientSdk} & Integration Adapters
           </h1>
           <p className="text-xs text-neutral-400">
-            Plug-and-play SDK adapters for all 9 Vercel websites to replace localStorage with PostgreSQL persistence.
+            Plug-and-play SDK adapters for all {websites.length} registered websites to sync forms and records with PostgreSQL persistence.
           </p>
         </div>
 
@@ -208,16 +208,27 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                       Phase 1 Source Inspection & Diagnostic Audit
                     </span>
                     <p>
-                      <strong>Vercel Endpoint:</strong> <a href={activeSite?.url} target="_blank" rel="noreferrer" className="text-cyan-400 underline">{activeSite?.url}</a>
+                      <strong>Endpoint URL:</strong> <a href={activeSite?.url} target="_blank" rel="noreferrer" className="text-cyan-400 underline">{activeSite?.url}</a>
                     </p>
                     <p>
-                      <strong>Frontend Framework:</strong> React 18/19 SPA with Vite + Tailwind CSS.
+                      <strong>Connection Status:</strong> <span className={activeSite?.status === 'active' ? 'text-emerald-400 font-semibold' : 'text-amber-300 font-semibold'}>{activeSite?.status?.toUpperCase()} (HTTP {activeSite?.health?.httpStatus ?? 'N/A'})</span>
                     </p>
+                    {activeSite?.auditNote ? (
+                      <p className="text-amber-200 bg-amber-500/10 border border-amber-500/30 p-2 rounded-lg">
+                        <strong>Inspection Finding:</strong> {activeSite.auditNote}
+                      </p>
+                    ) : (
+                      <>
+                        <p>
+                          <strong>Frontend Framework:</strong> React 18/19 SPA with Vite + Tailwind CSS.
+                        </p>
+                        <p>
+                          <strong>Prior State:</strong> Browser <code className="text-amber-300">localStorage</code> without central persistence.
+                        </p>
+                      </>
+                    )}
                     <p>
-                      <strong>Prior State:</strong> Browser <code className="text-amber-300">localStorage</code> without central persistence.
-                    </p>
-                    <p>
-                      <strong>Target Upgrade:</strong> Seamlessly route submissions to <code className="text-emerald-300">POST /api/v1/submissions</code> with Bearer API Key. No changes to UI/UX required on Vercel frontend.
+                      <strong>Target Integration:</strong> Route form submissions to <code className="text-emerald-300">POST /api/v1/submissions</code> with Bearer API Key. No changes to frontend branding required.
                     </p>
                   </div>
                 </div>

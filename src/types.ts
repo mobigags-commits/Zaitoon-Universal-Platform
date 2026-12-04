@@ -19,6 +19,8 @@ export interface Website {
   category: WebsiteCategory;
   description: string;
   status: 'active' | 'maintenance' | 'suspended' | 'disconnected';
+  integrationStatus?: 'connected' | 'adapter_prepared_awaiting_source' | 'error';
+  auditNote?: string;
   apiKey: string;
   webhookUrl?: string;
   syncStatus: 'synced' | 'pending' | 'retrying' | 'error';

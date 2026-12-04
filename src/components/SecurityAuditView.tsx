@@ -76,7 +76,7 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({ currentLan
         <div className="bg-[#18261A] border border-[#2A3E2D] p-4 rounded-xl space-y-1">
           <span className="text-[10px] text-neutral-400 uppercase font-bold">PostgreSQL Tenant Isolation</span>
           <div className="text-emerald-400 font-bold text-sm flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4" /> 100% Isolated Across 9 Sites
+            <ShieldCheck className="w-4 h-4" /> 100% Isolated Across All Tenants
           </div>
         </div>
 

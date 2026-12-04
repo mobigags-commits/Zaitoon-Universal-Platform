@@ -16,6 +16,8 @@ export interface WebsiteRecord {
   category: 'education' | 'events' | 'marketplace' | 'transport' | 'testing_service' | 'matrimonial' | 'higher_education' | 'ecommerce' | 'real_estate' | 'custom';
   description: string;
   status: 'active' | 'maintenance' | 'suspended' | 'disconnected';
+  integrationStatus?: 'connected' | 'adapter_prepared_awaiting_source' | 'error';
+  auditNote?: string;
   apiKey: string;
   webhookUrl?: string;
   syncStatus: 'synced' | 'pending' | 'retrying' | 'error';
@@ -155,6 +157,34 @@ export function getDatabase(): CentralDatabase {
     try {
       const raw = fs.readFileSync(DB_FILE, 'utf-8');
       dbCache = JSON.parse(raw);
+      // Safely merge any newly registered default websites without overwriting existing records
+      if (dbCache && Array.isArray(dbCache.websites)) {
+        const now = new Date().toISOString();
+        const extraSites = getAdditionalRegisteredWebsites(now);
+        let modified = false;
+        for (const site of extraSites) {
+          if (!dbCache.websites.some((w) => w.id === site.id || w.url === site.url)) {
+            dbCache.websites.push(site);
+            dbCache.auditLogs = dbCache.auditLogs || [];
+            dbCache.auditLogs.unshift({
+              id: `log_reg_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+              actorEmail: 'mobigags@gmail.com',
+              actorRole: 'super_admin',
+              action: 'WEBSITE_ADAPTER_PREPARED',
+              resource: `Website:${site.id}`,
+              website_id: site.id,
+              timestamp: now,
+              ipAddress: '127.0.0.1',
+              severity: 'warn',
+              details: `Registered ${site.url} with adapter prepared. Source inspection returned HTTP 404; awaiting active deployment/source access before marking connected.`,
+            });
+            modified = true;
+          }
+        }
+        if (modified) {
+          saveDatabase(dbCache);
+        }
+      }
       return dbCache!;
     } catch (err) {
       console.error('[DB] Failed reading database file, rebuilding defaults...', err);
@@ -228,7 +258,88 @@ export function queueSyncOutbox(
   saveDatabase(db);
 }
 
-// Pre-seeded with the 9 actual audited websites and production-ready records
+export function getAdditionalRegisteredWebsites(now: string): WebsiteRecord[] {
+  return [
+    {
+      id: 'site_ais_kw42mufr',
+      name: 'Zaitoon Cloud App — kw42mufr',
+      slug: 'ais-pre-kw42mufr',
+      url: 'https://ais-pre-kw42mufrh4jkhu4b6h6fgd-787765763288.asia-east1.run.app',
+      domain: 'ais-pre-kw42mufrh4jkhu4b6h6fgd-787765763288.asia-east1.run.app',
+      category: 'custom',
+      description: 'Registered Cloud Run application. Direct HTTP inspection returned 404 (unpublished or private preview). Integration adapter and API token prepared; awaiting source code inspection and active deployment.',
+      status: 'disconnected',
+      integrationStatus: 'adapter_prepared_awaiting_source',
+      auditNote: 'Probed 2026-12-04: HTTP 404 Page Not Found. Missing public deployment or source repository access. Use Client Integration SDK once app is active.',
+      apiKey: 'ztn_live_kw42mufr787765763288a1e9c041',
+      webhookUrl: 'https://ais-pre-kw42mufrh4jkhu4b6h6fgd-787765763288.asia-east1.run.app/api/zaitoon-webhook',
+      syncStatus: 'pending',
+      health: {
+        status: 'down',
+        latencyMs: 0,
+        uptimePercentage: 0,
+        lastChecked: now,
+        httpStatus: 404,
+      },
+      settings: {
+        adminEmail: 'mobigags@gmail.com',
+        modulesEnabled: ['form_persistence', 'audit_logs'],
+        allowPublicSubmissions: true,
+        requireApproval: true,
+        themeColor: '#1E2E21',
+        customDomainStatus: 'pending',
+      },
+      stats: {
+        totalSubmissions: 0,
+        totalUsers: 1,
+        totalOrders: 0,
+        revenue: 0,
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'site_ais_y23jamiz',
+      name: 'Zaitoon Cloud App — y23jamiz',
+      slug: 'ais-pre-y23jamiz',
+      url: 'https://ais-pre-y23jamizdvg2gfh7vxa3pu-787765763288.asia-east1.run.app',
+      domain: 'ais-pre-y23jamizdvg2gfh7vxa3pu-787765763288.asia-east1.run.app',
+      category: 'custom',
+      description: 'Registered Cloud Run application. Direct HTTP inspection returned 404 (unpublished or private preview). Integration adapter and API token prepared; awaiting source code inspection and active deployment.',
+      status: 'disconnected',
+      integrationStatus: 'adapter_prepared_awaiting_source',
+      auditNote: 'Probed 2026-12-04: HTTP 404 Page Not Found. Missing public deployment or source repository access. Use Client Integration SDK once app is active.',
+      apiKey: 'ztn_live_y23jamiz787765763288b8d2f419',
+      webhookUrl: 'https://ais-pre-y23jamizdvg2gfh7vxa3pu-787765763288.asia-east1.run.app/api/zaitoon-webhook',
+      syncStatus: 'pending',
+      health: {
+        status: 'down',
+        latencyMs: 0,
+        uptimePercentage: 0,
+        lastChecked: now,
+        httpStatus: 404,
+      },
+      settings: {
+        adminEmail: 'mobigags@gmail.com',
+        modulesEnabled: ['form_persistence', 'audit_logs'],
+        allowPublicSubmissions: true,
+        requireApproval: true,
+        themeColor: '#1E2E21',
+        customDomainStatus: 'pending',
+      },
+      stats: {
+        totalSubmissions: 0,
+        totalUsers: 1,
+        totalOrders: 0,
+        revenue: 0,
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+// Pre-seeded with the audited websites and production-ready records
 export function getInitialSeedData(): CentralDatabase {
   const now = new Date().toISOString();
 
@@ -557,6 +668,7 @@ export function getInitialSeedData(): CentralDatabase {
       createdAt: '2026-03-05T12:00:00.000Z',
       updatedAt: now,
     },
+    ...getAdditionalRegisteredWebsites(now),
   ];
 
   const users: UserRecord[] = [

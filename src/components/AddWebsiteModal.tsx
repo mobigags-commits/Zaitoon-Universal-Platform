@@ -35,8 +35,8 @@ export const AddWebsiteModal: React.FC<AddWebsiteModalProps> = ({
   onSubmit,
 }) => {
   const t = translations[currentLang];
-  const [step, setStep] = useState<number>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Form State
   const [name, setName] = useState('');
@@ -51,28 +51,30 @@ export const AddWebsiteModal: React.FC<AddWebsiteModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !url) return;
+    if (!name.trim() || !url.trim()) {
+      setFormError('Website name and valid URL are required.');
+      return;
+    }
 
+    setFormError(null);
     setIsSubmitting(true);
     try {
       await onSubmit({
-        name,
-        url,
-        domain: domain || undefined,
+        name: name.trim(),
+        url: url.trim(),
+        domain: domain.trim() || undefined,
         category,
-        description,
-        adminEmail,
+        description: description.trim(),
+        adminEmail: adminEmail.trim(),
         themeColor,
       });
       onClose();
-      // Reset
       setName('');
       setUrl('');
       setDomain('');
       setDescription('');
-      setStep(1);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setFormError(err?.message || 'Failed to register website.');
     } finally {
       setIsSubmitting(false);
     }
@@ -120,6 +122,11 @@ export const AddWebsiteModal: React.FC<AddWebsiteModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs">
+              {formError}
+            </div>
+          )}
           {/* Step 1: Basic Identity */}
           <div className="space-y-3">
             <div>

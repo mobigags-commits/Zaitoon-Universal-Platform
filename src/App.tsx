@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Header } from './components/Header.js';
 import { Sidebar } from './components/Sidebar.js';
 import { DashboardView } from './components/DashboardView.js';
@@ -14,15 +14,18 @@ import { BackupsView } from './components/BackupsView.js';
 import { SecurityAuditView } from './components/SecurityAuditView.js';
 import { SeoCenterView } from './components/SeoCenterView.js';
 import { SettingsView } from './components/SettingsView.js';
-import { Language, isRTL, translations } from './i18n.js';
+import { ErrorBoundary } from './components/ErrorBoundary.js';
+import { Language, isRTL } from './i18n.js';
 import { Website, FormSubmission, OrderBooking, User, DashboardMetrics, AuditLog } from './types.js';
 import { api } from './api.js';
+import { AlertTriangle, RotateCw, Loader2 } from 'lucide-react';
 
 export default function App() {
   const [currentLang, setCurrentLang] = useState<Language>('en');
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [selectedWebsiteId, setSelectedWebsiteId] = useState<string>('all');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isPinging, setIsPinging] = useState(false);
 
   // Core Data
@@ -33,12 +36,23 @@ export default function App() {
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [recentActivity, setRecentActivity] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast({ message, type });
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   // Sync RTL with language
   useEffect(() => {
@@ -50,10 +64,11 @@ export default function App() {
   // Load all initial data from Zaitoon Core API
   const refreshData = async () => {
     try {
+      setLoadError(null);
       const [dashData, sitesData, subsData, ordersData, usersData] = await Promise.all([
         api.getDashboard(),
         api.getWebsites(),
-        api.getSubmissions({ limit: 100 }),
+        api.getSubmissions({ limit: 200 }),
         api.getOrders(),
         api.getUsers(),
       ]);
@@ -64,8 +79,10 @@ export default function App() {
       setSubmissions(subsData.submissions);
       setOrders(ordersData.orders);
       setUsers(usersData.users);
-    } catch (err) {
-      console.error('[Zaitoon App] Error fetching initial data:', err);
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to connect to Zaitoon Core API.';
+      setLoadError(msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -75,15 +92,16 @@ export default function App() {
     refreshData();
   }, []);
 
-  // Handler: Ping all 9 websites
+  // Handler: Ping all registered websites
   const handlePingAll = async () => {
     setIsPinging(true);
     try {
       const res = await api.pingAllWebsites();
-      showToast(`Pinging complete: Verified ${res.results.length} websites.`);
+      const healthyCount = res.results.filter((r) => r.status === 'healthy').length;
+      showToast(`Pinging complete: ${healthyCount}/${res.results.length} websites reachable.`);
       await refreshData();
     } catch (err: any) {
-      showToast(`Ping failed: ${err.message}`);
+      showToast(`Ping failed: ${err.message}`, 'error');
     } finally {
       setIsPinging(false);
     }
@@ -96,7 +114,8 @@ export default function App() {
       showToast(`Website "${res.website.name}" registered successfully.`);
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
+      throw err;
     }
   };
 
@@ -107,18 +126,19 @@ export default function App() {
       showToast('Website configurations updated.');
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
+      throw err;
     }
   };
 
   // Handler: Regenerate API Key
   const handleRegenerateKey = async (id: string) => {
     try {
-      const res = await api.regenerateApiKey(id);
+      await api.regenerateApiKey(id);
       showToast('New API token generated & persisted.');
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
     }
   };
 
@@ -126,10 +146,11 @@ export default function App() {
   const handleDeleteWebsite = async (id: string) => {
     try {
       await api.deleteWebsite(id);
+      if (selectedWebsiteId === id) setSelectedWebsiteId('all');
       showToast('Website deregistered. Historical records safeguarded.');
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
     }
   };
 
@@ -140,7 +161,7 @@ export default function App() {
       showToast(`Submission status updated to ${status}.`);
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
     }
   };
 
@@ -151,7 +172,7 @@ export default function App() {
       showToast('Submission deleted.');
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
     }
   };
 
@@ -162,7 +183,8 @@ export default function App() {
       showToast('Form submission persisted to PostgreSQL.');
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
+      throw err;
     }
   };
 
@@ -173,7 +195,8 @@ export default function App() {
       showToast('Order / booking recorded in central ledger.');
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
+      throw err;
     }
   };
 
@@ -184,7 +207,8 @@ export default function App() {
       showToast('New user account provisioned.');
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
+      throw err;
     }
   };
 
@@ -195,7 +219,8 @@ export default function App() {
       showToast('User permissions updated.');
       await refreshData();
     } catch (err: any) {
-      showToast(`Error: ${err.message}`);
+      showToast(`Error: ${err.message}`, 'error');
+      throw err;
     }
   };
 
@@ -206,156 +231,199 @@ export default function App() {
       showToast('All outbox records synchronized to Cloud Firestore.');
       await refreshData();
     } catch (err: any) {
-      showToast(`Sync Error: ${err.message}`);
+      showToast(`Sync Error: ${err.message}`, 'error');
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#0D150E] text-neutral-100 flex flex-col font-sans">
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#1E2E21] border border-[#D4AF37] text-white px-4 py-3 rounded-xl shadow-2xl text-xs font-semibold flex items-center gap-2 animate-bounce">
-          <span className="w-2 h-2 rounded-full bg-[#D4AF37]"></span>
-          <span>{toastMessage}</span>
-        </div>
-      )}
+    <ErrorBoundary>
+      <div className="min-h-screen bg-[#0D150E] text-neutral-100 flex flex-col font-sans">
+        {/* Toast Notification */}
+        {toast && (
+          <div
+            className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl text-xs font-semibold flex items-center gap-2 border ${
+              toast.type === 'error'
+                ? 'bg-[#2A1215] border-rose-500/60 text-rose-200'
+                : 'bg-[#1E2E21] border-[#D4AF37] text-white'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                toast.type === 'error' ? 'bg-rose-400' : 'bg-[#D4AF37]'
+              }`}
+            ></span>
+            <span>{toast.message}</span>
+          </div>
+        )}
 
-      {/* Top Header */}
-      <Header
-        currentLang={currentLang}
-        onLanguageChange={setCurrentLang}
-        websites={websites}
-        selectedWebsiteId={selectedWebsiteId}
-        onSelectWebsite={setSelectedWebsiteId}
-        onOpenAddModal={() => setIsAddModalOpen(true)}
-        onPingAll={handlePingAll}
-        isPinging={isPinging}
-        activeTab={activeTab}
-      />
-
-      {/* Main Container */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Sidebar */}
-        <Sidebar
+        {/* Top Header */}
+        <Header
           currentLang={currentLang}
+          onLanguageChange={setCurrentLang}
+          websites={websites}
+          selectedWebsiteId={selectedWebsiteId}
+          onSelectWebsite={setSelectedWebsiteId}
+          onOpenAddModal={() => setIsAddModalOpen(true)}
+          onPingAll={handlePingAll}
+          isPinging={isPinging}
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          websitesCount={websites.length}
-          submissionsCount={submissions.length}
-          syncPendingCount={metrics?.syncQueuePending || 0}
+          onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
         />
 
-        {/* Dynamic Content View Area */}
-        <main className="flex-1 p-4 lg:p-8 overflow-y-auto max-h-[calc(100vh-61px)]">
-          <div className="max-w-7xl mx-auto">
-            {activeTab === 'dashboard' && (
-              <DashboardView
-                currentLang={currentLang}
-                metrics={metrics}
-                websites={websites}
-                submissions={submissions}
-                recentActivity={recentActivity}
-                onSelectTab={setActiveTab}
-                onOpenAddModal={() => setIsAddModalOpen(true)}
-                onPingAll={handlePingAll}
-                isPinging={isPinging}
-                onTriggerSync={handleTriggerSync}
-                onSelectWebsite={(id) => {
-                  setSelectedWebsiteId(id);
-                  setActiveTab('submissions');
-                }}
-              />
-            )}
+        {/* Main Container */}
+        <div className="flex-1 flex overflow-hidden">
+          {/* Sidebar */}
+          <Sidebar
+            currentLang={currentLang}
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            websitesCount={websites.length}
+            submissionsCount={submissions.length}
+            syncPendingCount={metrics?.syncQueuePending || 0}
+            isMobileOpen={isMobileMenuOpen}
+            onCloseMobile={() => setIsMobileMenuOpen(false)}
+          />
 
-            {activeTab === 'websites' && (
-              <WebsitesView
-                currentLang={currentLang}
-                websites={websites}
-                onOpenAddModal={() => setIsAddModalOpen(true)}
-                onUpdateWebsite={handleUpdateWebsite}
-                onRegenerateKey={handleRegenerateKey}
-                onDeleteWebsite={handleDeleteWebsite}
-                onSelectWebsiteForSnippet={(siteId) => {
-                  setSelectedWebsiteId(siteId);
-                  setActiveTab('integrations');
-                }}
-              />
-            )}
+          {/* Dynamic Content View Area */}
+          <main className="flex-1 p-4 lg:p-8 overflow-y-auto max-h-[calc(100vh-61px)]">
+            <div className="max-w-7xl mx-auto space-y-6">
+              {loadError && (
+                <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2.5 text-rose-200">
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>Core API Sync Warning: {loadError}</span>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setLoading(true);
+                      refreshData();
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-white font-semibold self-start sm:self-auto cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    <span>Retry</span>
+                  </button>
+                </div>
+              )}
 
-            {activeTab === 'submissions' && (
-              <SubmissionsView
-                currentLang={currentLang}
-                submissions={submissions}
-                websites={websites}
-                selectedWebsiteId={selectedWebsiteId}
-                onUpdateStatus={handleUpdateSubmissionStatus}
-                onDeleteSubmission={handleDeleteSubmission}
-                onCreateSubmission={handleCreateSubmission}
-              />
-            )}
+              {loading && websites.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-24 space-y-3 text-neutral-400 text-xs">
+                  <Loader2 className="w-8 h-8 animate-spin text-[#D4AF37]" />
+                  <span>Connecting to Zaitoon Core API & PostgreSQL Central Database...</span>
+                </div>
+              ) : (
+                <>
+                  {activeTab === 'dashboard' && (
+                    <DashboardView
+                      currentLang={currentLang}
+                      metrics={metrics}
+                      websites={websites}
+                      submissions={submissions}
+                      recentActivity={recentActivity}
+                      onSelectTab={setActiveTab}
+                      onOpenAddModal={() => setIsAddModalOpen(true)}
+                      onPingAll={handlePingAll}
+                      isPinging={isPinging}
+                      onTriggerSync={handleTriggerSync}
+                      onSelectWebsite={(id) => {
+                        setSelectedWebsiteId(id);
+                        setActiveTab('submissions');
+                      }}
+                    />
+                  )}
 
-            {activeTab === 'orders' && (
-              <OrdersView
-                currentLang={currentLang}
-                orders={orders}
-                websites={websites}
-                selectedWebsiteId={selectedWebsiteId}
-                onCreateOrder={handleCreateOrder}
-              />
-            )}
+                  {activeTab === 'websites' && (
+                    <WebsitesView
+                      currentLang={currentLang}
+                      websites={websites}
+                      onOpenAddModal={() => setIsAddModalOpen(true)}
+                      onUpdateWebsite={handleUpdateWebsite}
+                      onRegenerateKey={handleRegenerateKey}
+                      onDeleteWebsite={handleDeleteWebsite}
+                      onSelectWebsiteForSnippet={(siteId) => {
+                        setSelectedWebsiteId(siteId);
+                        setActiveTab('integrations');
+                      }}
+                    />
+                  )}
 
-            {activeTab === 'database' && (
-              <DatabaseView currentLang={currentLang} />
-            )}
+                  {activeTab === 'submissions' && (
+                    <SubmissionsView
+                      currentLang={currentLang}
+                      submissions={submissions}
+                      websites={websites}
+                      selectedWebsiteId={selectedWebsiteId}
+                      onUpdateStatus={handleUpdateSubmissionStatus}
+                      onDeleteSubmission={handleDeleteSubmission}
+                      onCreateSubmission={handleCreateSubmission}
+                    />
+                  )}
 
-            {activeTab === 'sync' && (
-              <SyncEngineView currentLang={currentLang} />
-            )}
+                  {activeTab === 'orders' && (
+                    <OrdersView
+                      currentLang={currentLang}
+                      orders={orders}
+                      websites={websites}
+                      selectedWebsiteId={selectedWebsiteId}
+                      onCreateOrder={handleCreateOrder}
+                    />
+                  )}
 
-            {activeTab === 'users' && (
-              <UsersView
-                currentLang={currentLang}
-                users={users}
-                websites={websites}
-                onCreateUser={handleCreateUser}
-                onUpdateUser={handleUpdateUser}
-              />
-            )}
+                  {activeTab === 'database' && (
+                    <DatabaseView currentLang={currentLang} />
+                  )}
 
-            {activeTab === 'integrations' && (
-              <IntegrationsView
-                currentLang={currentLang}
-                websites={websites}
-                selectedWebsiteId={selectedWebsiteId}
-              />
-            )}
+                  {activeTab === 'sync' && (
+                    <SyncEngineView currentLang={currentLang} />
+                  )}
 
-            {activeTab === 'backups' && (
-              <BackupsView currentLang={currentLang} />
-            )}
+                  {activeTab === 'users' && (
+                    <UsersView
+                      currentLang={currentLang}
+                      users={users}
+                      websites={websites}
+                      onCreateUser={handleCreateUser}
+                      onUpdateUser={handleUpdateUser}
+                    />
+                  )}
 
-            {activeTab === 'security' && (
-              <SecurityAuditView currentLang={currentLang} />
-            )}
+                  {activeTab === 'integrations' && (
+                    <IntegrationsView
+                      currentLang={currentLang}
+                      websites={websites}
+                      selectedWebsiteId={selectedWebsiteId}
+                    />
+                  )}
 
-            {activeTab === 'seo' && (
-              <SeoCenterView currentLang={currentLang} websites={websites} />
-            )}
+                  {activeTab === 'backups' && (
+                    <BackupsView currentLang={currentLang} />
+                  )}
 
-            {activeTab === 'settings' && (
-              <SettingsView currentLang={currentLang} />
-            )}
-          </div>
-        </main>
+                  {activeTab === 'security' && (
+                    <SecurityAuditView currentLang={currentLang} />
+                  )}
+
+                  {activeTab === 'seo' && (
+                    <SeoCenterView currentLang={currentLang} websites={websites} />
+                  )}
+
+                  {activeTab === 'settings' && (
+                    <SettingsView currentLang={currentLang} />
+                  )}
+                </>
+              )}
+            </div>
+          </main>
+        </div>
+
+        {/* Add New Website Modal (Unlimited expansion) */}
+        <AddWebsiteModal
+          currentLang={currentLang}
+          isOpen={isAddModalOpen}
+          onClose={() => setIsAddModalOpen(false)}
+          onSubmit={handleAddWebsite}
+        />
       </div>
-
-      {/* Add New Website Modal (Unlimited expansion) */}
-      <AddWebsiteModal
-        currentLang={currentLang}
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        onSubmit={handleAddWebsite}
-      />
-    </div>
+    </ErrorBoundary>
   );
 }

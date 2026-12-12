@@ -25,4 +25,12 @@ app.all('/api/*', (req, res) => {
   res.status(404).json({ error: `API endpoint ${req.method} ${req.path} not found on Zaitoon Core API.` });
 });
 
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+    return res.status(400).json({ error: 'Invalid JSON request payload.' });
+  }
+  if (res.headersSent) return next(err);
+  res.status(err?.status || 500).json({ error: err?.message || 'Internal server error' });
+});
+
 export default app;

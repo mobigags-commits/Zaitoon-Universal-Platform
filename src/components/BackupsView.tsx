@@ -22,14 +22,20 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ currentLang }) => {
   const t = translations[currentLang];
   const [backups, setBackups] = useState<Backup[]>([]);
   const [loading, setLoading] = useState(false);
+  const [isFetching, setIsFetching] = useState(true);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const fetchBackups = async () => {
+    setIsFetching(true);
+    setErrorMessage(null);
     try {
       const res = await api.getBackups();
       setBackups(res.backups);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to load backup ledger');
+    } finally {
+      setIsFetching(false);
     }
   };
 
@@ -40,12 +46,13 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ currentLang }) => {
   const handleCreateSnapshot = async () => {
     setLoading(true);
     setStatusMessage(null);
+    setErrorMessage(null);
     try {
       const res = await api.createBackup('manual_snapshot');
       setStatusMessage(`Successfully verified snapshot: ${res.backup.fileName}`);
       await fetchBackups();
     } catch (err: any) {
-      setStatusMessage(`Backup error: ${err.message}`);
+      setErrorMessage(`Backup error: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -54,11 +61,12 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ currentLang }) => {
   const handleTestRestore = async (id: string) => {
     setLoading(true);
     setStatusMessage(null);
+    setErrorMessage(null);
     try {
       const res = await api.restoreBackup(id);
       setStatusMessage(res.message);
     } catch (err: any) {
-      setStatusMessage(`Restore verification failed: ${err.message}`);
+      setErrorMessage(`Restore verification failed: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -90,8 +98,15 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ currentLang }) => {
 
       {statusMessage && (
         <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{statusMessage}</span>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorMessage}</span>
         </div>
       )}
 
@@ -161,34 +176,48 @@ export const BackupsView: React.FC<BackupsViewProps> = ({ currentLang }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#243526] font-mono text-[11px]">
-              {backups.map((b) => (
-                <tr key={b.id} className="hover:bg-[#1E2E21]">
-                  <td className="py-3 px-4 text-white font-semibold">
-                    {b.fileName}
-                  </td>
-                  <td className="py-3 px-4 text-neutral-300 font-sans uppercase text-[10px]">
-                    {b.backupType.replace(/_/g, ' ')}
-                  </td>
-                  <td className="py-3 px-4 text-neutral-400">
-                    {(b.sizeBytes / 1024).toFixed(1)} KB
-                  </td>
-                  <td className="py-3 px-4 text-neutral-500 truncate max-w-xs font-mono text-[10px]">
-                    {b.checksum}
-                  </td>
-                  <td className="py-3 px-4 text-neutral-400">
-                    {new Date(b.createdAt).toLocaleDateString()} {new Date(b.createdAt).toLocaleTimeString()}
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <button
-                      onClick={() => handleTestRestore(b.id)}
-                      disabled={loading}
-                      className="px-2.5 py-1 rounded bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] font-semibold text-[11px] transition-colors cursor-pointer"
-                    >
-                      Verify Restore
-                    </button>
+              {isFetching && backups.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-neutral-400 font-sans">
+                    Loading backup snapshots...
                   </td>
                 </tr>
-              ))}
+              ) : backups.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-neutral-400 font-sans">
+                    No backup snapshots recorded yet. Click "Create Snapshot Now" to verify central persistence.
+                  </td>
+                </tr>
+              ) : (
+                backups.map((b) => (
+                  <tr key={b.id} className="hover:bg-[#1E2E21]">
+                    <td className="py-3 px-4 text-white font-semibold">
+                      {b.fileName}
+                    </td>
+                    <td className="py-3 px-4 text-neutral-300 font-sans uppercase text-[10px]">
+                      {b.backupType.replace(/_/g, ' ')}
+                    </td>
+                    <td className="py-3 px-4 text-neutral-400">
+                      {(b.sizeBytes / 1024).toFixed(1)} KB
+                    </td>
+                    <td className="py-3 px-4 text-neutral-500 truncate max-w-xs font-mono text-[10px]">
+                      {b.checksum}
+                    </td>
+                    <td className="py-3 px-4 text-neutral-400">
+                      {new Date(b.createdAt).toLocaleDateString()} {new Date(b.createdAt).toLocaleTimeString()}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        onClick={() => handleTestRestore(b.id)}
+                        disabled={loading}
+                        className="px-2.5 py-1 rounded bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] font-semibold text-[11px] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Verify Restore
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

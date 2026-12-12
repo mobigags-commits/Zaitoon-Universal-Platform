@@ -183,14 +183,28 @@ apiRouter.post('/websites', (req: Request, res: Response) => {
 
   const { name, url, domain, category, description, adminEmail, themeColor } = req.body;
 
-  if (!name || !url) {
+  if (!name || !String(name).trim() || !url || !String(url).trim()) {
     return res.status(400).json({ error: 'Website name and valid URL are required' });
   }
 
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(String(url).trim());
+    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+      return res.status(400).json({ error: 'Website URL must use http:// or https://' });
+    }
+  } catch {
+    return res.status(400).json({ error: 'Please provide a valid URL (e.g. https://example.vercel.app)' });
+  }
+
   const db = getDatabase();
+  const normalizedUrl = parsedUrl.toString().replace(/\/$/, '');
+  if (db.websites.some((w) => w.url.replace(/\/$/, '').toLowerCase() === normalizedUrl.toLowerCase())) {
+    return res.status(409).json({ error: 'A website with this URL is already registered.' });
+  }
 
   // Generate unique website_id
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  const slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'site';
   const id = `site_${slug}_${Math.random().toString(36).substring(2, 6)}`;
 
   // Generate live secret API key
@@ -268,16 +282,23 @@ apiRouter.put('/websites/:id', (req: Request, res: Response) => {
   }
 
   const site = db.websites[siteIndex];
-  const { name, domain, description, status, settings, webhookUrl } = req.body;
+  const { name, domain, description, status, settings, webhookUrl, integrationStatus, auditNote } = req.body;
 
-  if (name) site.name = name;
-  if (domain !== undefined) site.domain = domain;
-  if (description) site.description = description;
+  if (name && String(name).trim()) site.name = String(name).trim();
+  if (domain !== undefined) site.domain = domain ? String(domain).trim() : undefined;
+  if (description !== undefined) site.description = String(description);
   if (status && ['active', 'maintenance', 'suspended', 'disconnected'].includes(status)) {
     site.status = status;
+    if (status === 'active' && !integrationStatus) {
+      site.integrationStatus = 'connected';
+    }
   }
-  if (webhookUrl !== undefined) site.webhookUrl = webhookUrl;
-  if (settings) {
+  if (integrationStatus && ['connected', 'adapter_prepared_awaiting_source', 'error'].includes(integrationStatus)) {
+    site.integrationStatus = integrationStatus;
+  }
+  if (auditNote !== undefined) site.auditNote = auditNote || undefined;
+  if (webhookUrl !== undefined) site.webhookUrl = webhookUrl ? String(webhookUrl).trim() : undefined;
+  if (settings && typeof settings === 'object') {
     site.settings = { ...site.settings, ...settings };
   }
   site.updatedAt = new Date().toISOString();
@@ -392,8 +413,10 @@ apiRouter.get('/submissions', (req: Request, res: Response) => {
     });
   }
 
+  const safeLimit = Math.min(500, Math.max(1, parseInt(String(limit), 10) || 100));
+  const safeOffset = Math.max(0, parseInt(String(offset), 10) || 0);
   const total = filtered.length;
-  const paginated = filtered.slice(Number(offset), Number(offset) + Number(limit));
+  const paginated = filtered.slice(safeOffset, safeOffset + safeLimit);
 
   res.json({
     total,
@@ -406,8 +429,8 @@ apiRouter.post('/submissions', (req: Request, res: Response) => {
   const actor = getActor(req);
   const { website_id, formKey, formName, data, customerName, customerEmail, customerPhone } = req.body;
 
-  if (!website_id || !formKey || !data) {
-    return res.status(400).json({ error: 'website_id, formKey, and data payload are required' });
+  if (!website_id || !formKey || !data || typeof data !== 'object' || Array.isArray(data)) {
+    return res.status(400).json({ error: 'website_id, formKey, and a JSON object data payload are required' });
   }
 
   const db = getDatabase();
@@ -563,11 +586,15 @@ apiRouter.post('/orders', (req: Request, res: Response) => {
   const actor = getActor(req);
   const { website_id, type, title, customerName, customerEmail, customerPhone, amount, currency, paymentStatus, details } = req.body;
 
-  if (!website_id || !title || !amount) {
-    return res.status(400).json({ error: 'website_id, title, and amount are required' });
+  if (!website_id || !title || !String(title).trim() || amount === undefined || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+    return res.status(400).json({ error: 'website_id, title, and a positive numeric amount are required' });
   }
 
   const db = getDatabase();
+  const site = db.websites.find((w) => w.id === website_id);
+  if (!site) {
+    return res.status(404).json({ error: `Registered website not found for ID ${website_id}` });
+  }
   const id = `ord_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   const ref = `ZTN-${Math.floor(100000 + Math.random() * 900000)}`;
 
@@ -747,10 +774,23 @@ apiRouter.post('/database/query', (req: Request, res: Response) => {
   }
 
   const { sql } = req.body;
-  if (!sql) return res.status(400).json({ error: 'SQL query required' });
+  if (!sql || !String(sql).trim()) return res.status(400).json({ error: 'SQL query required' });
 
-  const queryClean = sql.trim().toUpperCase();
+  const queryClean = String(sql).trim().toUpperCase();
   const db = getDatabase();
+
+  if (/\b(DROP|TRUNCATE|ALTER|DELETE\s+FROM)\b/.test(queryClean)) {
+    addAuditLog({
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'SQL_QUERY_BLOCKED',
+      resource: 'PostgreSQL Console',
+      ipAddress: req.ip || '127.0.0.1',
+      severity: 'security',
+      details: `Blocked destructive SQL statement: ${String(sql).slice(0, 100)}`,
+    });
+    return res.status(403).json({ error: 'Destructive DDL/DML statements (DROP, TRUNCATE, ALTER, DELETE) are blocked in the interactive console.' });
+  }
 
   addAuditLog({
     actorEmail: actor.email,
@@ -758,35 +798,68 @@ apiRouter.post('/database/query', (req: Request, res: Response) => {
     action: 'SQL_QUERY_EXECUTED',
     resource: 'PostgreSQL Console',
     ipAddress: req.ip || '127.0.0.1',
-    severity: queryClean.includes('DROP') || queryClean.includes('DELETE') ? 'warn' : 'info',
-    details: `Executed: ${sql.slice(0, 100)}`,
+    severity: 'info',
+    details: `Executed: ${String(sql).slice(0, 100)}`,
   });
 
+  const limitMatch = queryClean.match(/LIMIT\s+(\d+)/);
+  const rowLimit = limitMatch ? Math.min(200, Math.max(1, parseInt(limitMatch[1], 10))) : 100;
+
   if (queryClean.includes('SELECT') && queryClean.includes('WEBSITES')) {
+    const rows = db.websites.slice(0, rowLimit).map(w => ({ id: w.id, name: w.name, category: w.category, status: w.status, url: w.url, created_at: w.createdAt }));
     return res.json({
-      rowCount: db.websites.length,
+      rowCount: rows.length,
       columns: ['id', 'name', 'category', 'status', 'url', 'created_at'],
-      rows: db.websites.map(w => ({ id: w.id, name: w.name, category: w.category, status: w.status, url: w.url, created_at: w.createdAt }))
+      rows,
     });
   }
 
   if (queryClean.includes('SELECT') && queryClean.includes('SUBMISSIONS')) {
+    const rows = db.submissions.slice(0, rowLimit).map(s => ({ id: s.id, website_id: s.website_id, form_name: s.formName, customer_name: s.customerName, status: s.status, submitted_at: s.submittedAt }));
     return res.json({
-      rowCount: db.submissions.length,
+      rowCount: rows.length,
       columns: ['id', 'website_id', 'form_name', 'customer_name', 'status', 'submitted_at'],
-      rows: db.submissions.map(s => ({ id: s.id, website_id: s.website_id, form_name: s.formName, customer_name: s.customerName, status: s.status, submitted_at: s.submittedAt }))
+      rows,
+    });
+  }
+
+  if (queryClean.includes('SELECT') && queryClean.includes('ORDERS')) {
+    const rows = db.orders.slice(0, rowLimit).map(o => ({ id: o.id, website_id: o.website_id, reference_code: o.referenceCode, amount: o.amount, currency: o.currency, payment_status: o.paymentStatus }));
+    return res.json({
+      rowCount: rows.length,
+      columns: ['id', 'website_id', 'reference_code', 'amount', 'currency', 'payment_status'],
+      rows,
+    });
+  }
+
+  if (queryClean.includes('SELECT') && queryClean.includes('AUDIT_LOGS')) {
+    const rows = db.auditLogs.slice(0, rowLimit).map(l => ({ id: l.id, severity: l.severity, action: l.action, actor_email: l.actorEmail, resource: l.resource, timestamp: l.timestamp }));
+    return res.json({
+      rowCount: rows.length,
+      columns: ['id', 'severity', 'action', 'actor_email', 'resource', 'timestamp'],
+      rows,
+    });
+  }
+
+  if (queryClean.includes('SELECT') && queryClean.includes('SYNC_OUTBOX')) {
+    const rows = db.syncOutbox.slice(0, rowLimit).map(s => ({ id: s.id, entity_type: s.entityType, website_id: s.website_id, operation: s.operation, status: s.status, last_attempt: s.lastAttempt }));
+    return res.json({
+      rowCount: rows.length,
+      columns: ['id', 'entity_type', 'website_id', 'operation', 'status', 'last_attempt'],
+      rows,
     });
   }
 
   if (queryClean.includes('SELECT') && queryClean.includes('USERS')) {
+    const rows = db.users.slice(0, rowLimit).map(u => ({ id: u.id, email: u.email, full_name: u.fullName, role: u.role, status: u.status }));
     return res.json({
-      rowCount: db.users.length,
+      rowCount: rows.length,
       columns: ['id', 'email', 'full_name', 'role', 'status'],
-      rows: db.users.map(u => ({ id: u.id, email: u.email, full_name: u.fullName, role: u.role, status: u.status }))
+      rows,
     });
   }
 
-  // Generic query simulated response
+  // Generic query response
   res.json({
     rowCount: 1,
     columns: ['status', 'message', 'server_time', 'database'],
@@ -919,8 +992,12 @@ apiRouter.get('/integrations/:website_id/snippet', (req: Request, res: Response)
   const site = db.websites.find((w) => w.id === req.params.website_id);
   if (!site) return res.status(404).json({ error: 'Website not found' });
 
-  // Generate copy-pasteable script for Vercel websites to hook their forms directly to Zaitoon Universal Core API!
-  const apiUrl = process.env.APP_URL || 'https://ais-dev-2k75n5d36cxtgwaugtx47d-787765763288.asia-east1.run.app';
+  // Generate copy-pasteable script for connected websites to hook their forms directly to Zaitoon Universal Core API
+  const envUrl = process.env.APP_URL;
+  const fallbackOrigin = req.get('host') ? `${req.protocol}://${req.get('host')}` : 'https://ais-dev-2k75n5d36cxtgwaugtx47d-787765763288.asia-east1.run.app';
+  const apiUrl = (envUrl && envUrl !== 'MY_APP_URL' && envUrl.startsWith('http'))
+    ? envUrl.replace(/\/$/, '')
+    : fallbackOrigin;
 
   const htmlSnippet = `<!-- ============================================== -->
 <!-- ZAITOON UNIVERSAL PLATFORM CLIENT ADAPTER     -->
@@ -1024,9 +1101,10 @@ apiRouter.get('/security/audit-logs', (req: Request, res: Response) => {
     logs = logs.filter((l) => l.severity === severity);
   }
 
+  const safeLimit = Math.min(500, Math.max(1, parseInt(String(limit), 10) || 100));
   res.json({
     total: logs.length,
-    logs: logs.slice(0, Number(limit)),
+    logs: logs.slice(0, safeLimit),
   });
 });
 

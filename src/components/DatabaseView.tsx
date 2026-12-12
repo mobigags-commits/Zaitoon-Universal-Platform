@@ -1,12 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Database,
   Terminal,
   Play,
-  Shield,
-  Layers,
   Table,
-  CheckCircle2,
   AlertTriangle,
   RotateCw,
   Lock,
@@ -18,6 +15,22 @@ interface DatabaseViewProps {
   currentLang: Language;
 }
 
+interface SchemaTable {
+  name: string;
+  rows: number;
+  sizeKb: number;
+  columns: string[];
+}
+
+const TABLE_DESCRIPTIONS: Record<string, string> = {
+  zaitoon_websites: 'Central registry of all connected/registered websites and future additions',
+  zaitoon_submissions: 'Multi-tenant form records, leads, admissions, bookings',
+  zaitoon_orders: 'Financial transactions, decor bookings, escrow milestones',
+  zaitoon_users: 'Firebase Auth & PostgreSQL centralized credentials & roles',
+  zaitoon_audit_logs: 'Tamper-evident cybersecurity audit ledger',
+  zaitoon_sync_outbox: 'PostgreSQL to Firestore outbox synchronization queue',
+};
+
 export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
   const t = translations[currentLang];
   const [activeTab, setActiveTab] = useState<'tables' | 'sql' | 'rls'>('tables');
@@ -25,20 +38,46 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
   const [queryResult, setQueryResult] = useState<any>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [queryError, setQueryError] = useState<string | null>(null);
+  const [schemaInfo, setSchemaInfo] = useState<{ engine: string; isolation: string; tables: SchemaTable[] } | null>(null);
+  const [schemaLoading, setSchemaLoading] = useState(true);
+  const [schemaError, setSchemaError] = useState<string | null>(null);
+
+  const loadSchema = async () => {
+    setSchemaLoading(true);
+    setSchemaError(null);
+    try {
+      const data = await api.getDatabaseSchema();
+      setSchemaInfo(data);
+    } catch (err: any) {
+      setSchemaError(err.message || 'Failed to load database schema');
+    } finally {
+      setSchemaLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadSchema();
+  }, []);
 
   const sampleQueries = [
-    { label: 'All Connected Websites', query: 'SELECT id, name, category, status, url FROM zaitoon_websites;' },
-    { label: 'Recent Submissions', query: 'SELECT id, website_id, form_name, customer_name, status FROM zaitoon_submissions;' },
+    { label: 'All Connected Websites', query: 'SELECT id, name, category, status, url FROM zaitoon_websites LIMIT 20;' },
+    { label: 'Recent Submissions', query: 'SELECT id, website_id, form_name, customer_name, status FROM zaitoon_submissions LIMIT 20;' },
+    { label: 'Orders & Bookings', query: 'SELECT id, website_id, reference_code, amount, currency, payment_status FROM zaitoon_orders LIMIT 20;' },
     { label: 'Platform Users & Roles', query: 'SELECT id, email, full_name, role, status FROM zaitoon_users;' },
     { label: 'Check RLS Policies', query: 'SELECT schemaname, tablename, policyname, permissive, roles, cmd, qual FROM pg_policies WHERE schemaname = \'public\';' },
   ];
 
   const handleExecute = async () => {
+    if (!sqlQuery.trim()) {
+      setQueryError('Please enter a SQL query to execute.');
+      return;
+    }
     setIsExecuting(true);
     setQueryError(null);
     try {
       const res = await api.executeSql(sqlQuery);
       setQueryResult(res);
+      loadSchema();
     } catch (err: any) {
       setQueryError(err.message || 'SQL execution failed');
       setQueryResult(null);
@@ -47,14 +86,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
     }
   };
 
-  const tables = [
-    { name: 'zaitoon_websites', rows: 11, size: '72 KB', desc: 'Central registry of all connected/registered websites and future additions' },
-    { name: 'zaitoon_submissions', rows: 5, size: '128 KB', desc: 'Multi-tenant form records, leads, admissions, bookings' },
-    { name: 'zaitoon_orders', rows: 3, size: '48 KB', desc: 'Financial transactions, decor bookings, escrow milestones' },
-    { name: 'zaitoon_users', rows: 4, size: '32 KB', desc: 'Firebase Auth & PostgreSQL centralized credentials & roles' },
-    { name: 'zaitoon_audit_logs', rows: 8, size: '256 KB', desc: 'Tamper-evident cybersecurity audit ledger' },
-    { name: 'zaitoon_sync_outbox', rows: 1, size: '24 KB', desc: 'PostgreSQL to Firestore outbox synchronization queue' },
-  ];
+  const handleInspectTable = (tableName: string) => {
+    setSqlQuery(`SELECT * FROM ${tableName} LIMIT 20;`);
+    setActiveTab('sql');
+  };
+
+  const tables = schemaInfo?.tables || [];
 
   return (
     <div className="space-y-6">
@@ -66,7 +103,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
             {t.centralDb} (Google Cloud SQL)
           </h1>
           <p className="text-xs text-neutral-400">
-            Authoritative relational engine (PostgreSQL 16) with schema isolation and Row-Level Security.
+            {schemaInfo?.engine || 'Authoritative relational engine (PostgreSQL 16)'} — {schemaInfo?.isolation || 'Schema isolation and Row-Level Security'}.
           </p>
         </div>
 
@@ -101,27 +138,72 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
 
       {/* Tab: Tables */}
       {activeTab === 'tables' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {tables.map((tbl) => (
-            <div key={tbl.name} className="bg-[#18261A] border border-[#2A3E2D] rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-bold text-cyan-300 flex items-center gap-1.5">
-                  <Table className="w-4 h-4 text-neutral-400" />
-                  {tbl.name}
-                </span>
-                <span className="text-[10px] uppercase font-bold text-emerald-400 px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20">
-                  Partitioned
-                </span>
+        <div className="space-y-4">
+          {schemaError && (
+            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{schemaError}</span>
               </div>
-              <p className="text-xs text-neutral-300 leading-relaxed">
-                {tbl.desc}
-              </p>
-              <div className="pt-2 border-t border-[#263A29] flex items-center justify-between text-xs text-neutral-400">
-                <span>Total Rows: <strong className="text-white">{tbl.rows}</strong></span>
-                <span>Storage: <strong className="text-white">{tbl.size}</strong></span>
-              </div>
+              <button
+                onClick={loadSchema}
+                className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-white font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCw className="w-3 h-3" /> Retry
+              </button>
             </div>
-          ))}
+          )}
+
+          {schemaLoading && tables.length === 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="bg-[#18261A] border border-[#2A3E2D] rounded-2xl p-5 h-40 animate-pulse" />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {tables.map((tbl) => (
+                <div key={tbl.name} className="bg-[#18261A] border border-[#2A3E2D] rounded-2xl p-5 space-y-3 flex flex-col justify-between">
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-bold text-cyan-300 flex items-center gap-1.5 truncate">
+                        <Table className="w-4 h-4 text-neutral-400 shrink-0" />
+                        {tbl.name}
+                      </span>
+                      <span className="text-[10px] uppercase font-bold text-emerald-400 px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 shrink-0">
+                        Partitioned
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-300 leading-relaxed">
+                      {TABLE_DESCRIPTIONS[tbl.name] || 'Central PostgreSQL multi-tenant table'}
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {tbl.columns.slice(0, 4).map((col) => (
+                        <span key={col} className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#121C14] border border-[#243526] text-neutral-400">
+                          {col.split(' ')[0]}
+                        </span>
+                      ))}
+                      {tbl.columns.length > 4 && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 text-neutral-500">
+                          +{tbl.columns.length - 4} more
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="pt-2 border-t border-[#263A29] flex items-center justify-between text-xs text-neutral-400">
+                    <span>Rows: <strong className="text-white">{tbl.rows}</strong></span>
+                    <span>Size: <strong className="text-white">{tbl.sizeKb} KB</strong></span>
+                    <button
+                      onClick={() => handleInspectTable(tbl.name)}
+                      className="text-[#D4AF37] hover:underline font-semibold cursor-pointer"
+                    >
+                      Query
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

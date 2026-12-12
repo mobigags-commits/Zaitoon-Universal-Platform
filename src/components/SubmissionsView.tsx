@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Search,
@@ -45,6 +45,7 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
   const [inspectSubmission, setInspectSubmission] = useState<FormSubmission | null>(null);
+  const [pendingDeleteSub, setPendingDeleteSub] = useState<FormSubmission | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
 
   // New submission state
@@ -54,6 +55,18 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
   const [newCustomerEmail, setNewCustomerEmail] = useState('');
   const [newCustomerPhone, setNewCustomerPhone] = useState('');
   const [newPayloadNotes, setNewPayloadNotes] = useState('');
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+
+  useEffect(() => {
+    setSiteFilter(selectedWebsiteId);
+  }, [selectedWebsiteId]);
+
+  useEffect(() => {
+    if (!newTargetSite && websites.length > 0) {
+      setNewTargetSite(websites[0].id);
+    }
+  }, [websites, newTargetSite]);
 
   const filtered = submissions.filter((sub) => {
     const matchSite = siteFilter === 'all' || sub.website_id === siteFilter;
@@ -69,62 +82,77 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
   });
 
   const exportToJson = () => {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(filtered, null, 2));
+    const blob = new Blob([JSON.stringify(filtered, null, 2)], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
+    downloadAnchor.setAttribute('href', url);
     downloadAnchor.setAttribute('download', `zaitoon_submissions_export_${Date.now()}.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+    URL.revokeObjectURL(url);
   };
+
+  const escapeCsvCell = (val: string) => `"${String(val).replace(/"/g, '""')}"`;
 
   const exportToCsv = () => {
     const headers = ['ID', 'Website ID', 'Form Name', 'Customer Name', 'Email', 'Phone', 'Status', 'Date'];
     const rows = filtered.map((s) => [
-      s.id,
-      s.website_id,
-      `"${s.formName}"`,
-      `"${s.customerName || ''}"`,
-      `"${s.customerEmail || ''}"`,
-      `"${s.customerPhone || ''}"`,
-      s.status,
-      s.submittedAt,
+      escapeCsvCell(s.id),
+      escapeCsvCell(s.website_id),
+      escapeCsvCell(s.formName),
+      escapeCsvCell(s.customerName || ''),
+      escapeCsvCell(s.customerEmail || ''),
+      escapeCsvCell(s.customerPhone || ''),
+      escapeCsvCell(s.status),
+      escapeCsvCell(s.submittedAt),
     ]);
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', encodeURI(csvContent));
+    downloadAnchor.setAttribute('href', url);
     downloadAnchor.setAttribute('download', `zaitoon_submissions_${Date.now()}.csv`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleCreateTestSubmission = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTargetSite || !newCustomerName) return;
+    if (!newTargetSite || !newCustomerName.trim()) return;
 
-    await onCreateSubmission({
-      website_id: newTargetSite,
-      formKey: newFormKey,
-      formName: newFormKey.replace(/_/g, ' ').toUpperCase(),
-      customerName: newCustomerName,
-      customerEmail: newCustomerEmail,
-      customerPhone: newCustomerPhone,
-      data: {
-        customerName: newCustomerName,
-        customerEmail: newCustomerEmail,
-        customerPhone: newCustomerPhone,
-        notes: newPayloadNotes,
-        source: 'Master Admin Manual / Client Emulation',
-        verified: true,
-      },
-    });
+    setSubmitError(null);
+    setIsCreating(true);
+    try {
+      await onCreateSubmission({
+        website_id: newTargetSite,
+        formKey: newFormKey.trim() || 'contact_or_application',
+        formName: (newFormKey.trim() || 'contact_or_application').replace(/_/g, ' ').toUpperCase(),
+        customerName: newCustomerName.trim(),
+        customerEmail: newCustomerEmail.trim() || undefined,
+        customerPhone: newCustomerPhone.trim() || undefined,
+        data: {
+          customerName: newCustomerName.trim(),
+          customerEmail: newCustomerEmail.trim(),
+          customerPhone: newCustomerPhone.trim(),
+          notes: newPayloadNotes.trim(),
+          source: 'Master Admin Manual / Client Emulation',
+          verified: true,
+        },
+      });
 
-    setIsNewModalOpen(false);
-    setNewCustomerName('');
-    setNewCustomerEmail('');
-    setNewCustomerPhone('');
-    setNewPayloadNotes('');
+      setIsNewModalOpen(false);
+      setNewCustomerName('');
+      setNewCustomerEmail('');
+      setNewCustomerPhone('');
+      setNewPayloadNotes('');
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Failed to save submission.');
+    } finally {
+      setIsCreating(false);
+    }
   };
 
   return (
@@ -314,12 +342,8 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
                           )}
 
                           <button
-                            onClick={() => {
-                              if (window.confirm('Delete submission permanently?')) {
-                                onDeleteSubmission(sub.id);
-                              }
-                            }}
-                            className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                            onClick={() => setPendingDeleteSub(sub)}
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                             title="Delete"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -451,6 +475,11 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
             </div>
 
             <form onSubmit={handleCreateTestSubmission} className="space-y-3">
+              {submitError && (
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200">
+                  {submitError}
+                </div>
+              )}
               <div>
                 <label className="block text-neutral-300 font-semibold mb-1">Target Website *</label>
                 <select
@@ -533,12 +562,45 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold shadow-md cursor-pointer"
+                  disabled={isCreating}
+                  className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold shadow-md cursor-pointer disabled:opacity-50"
                 >
-                  Save Submission
+                  {isCreating ? 'Saving...' : 'Save Submission'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {pendingDeleteSub && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#18261A] border border-rose-500/40 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
+            <h3 className="text-base font-bold text-rose-300">
+              Delete Submission Permanently?
+            </h3>
+            <p className="text-neutral-300">
+              Are you sure you want to remove submission <strong className="text-white">{pendingDeleteSub.id}</strong> ({pendingDeleteSub.formName})?
+            </p>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                onClick={() => setPendingDeleteSub(null)}
+                className="px-4 py-2 rounded-xl text-neutral-400 hover:text-white font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  const id = pendingDeleteSub.id;
+                  setPendingDeleteSub(null);
+                  await onDeleteSubmission(id);
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
           </div>
         </div>
       )}

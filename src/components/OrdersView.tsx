@@ -1,15 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ShoppingBag,
   Search,
-  Filter,
-  DollarSign,
-  CheckCircle,
-  Clock,
-  Shield,
   Eye,
   PlusCircle,
-  ExternalLink,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
 import { OrderBooking, Website } from '../types.js';
@@ -35,6 +29,28 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const [search, setSearch] = useState<string>('');
   const [inspectOrder, setInspectOrder] = useState<OrderBooking | null>(null);
 
+  // Create order modal state
+  const [isNewOrderOpen, setIsNewOrderOpen] = useState(false);
+  const [targetSiteId, setTargetSiteId] = useState(websites[0]?.id || '');
+  const [orderType, setOrderType] = useState<OrderBooking['type']>('ecommerce_order');
+  const [orderTitle, setOrderTitle] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [amount, setAmount] = useState('');
+  const [paymentStatus, setPaymentStatus] = useState<OrderBooking['paymentStatus']>('paid');
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+
+  useEffect(() => {
+    setSiteFilter(selectedWebsiteId);
+  }, [selectedWebsiteId]);
+
+  useEffect(() => {
+    if (!targetSiteId && websites.length > 0) {
+      setTargetSiteId(websites[0].id);
+    }
+  }, [websites, targetSiteId]);
+
   const filtered = orders.filter((o) => {
     const matchSite = siteFilter === 'all' || o.website_id === siteFilter;
     const matchStatus = statusFilter === 'all' || o.paymentStatus === statusFilter;
@@ -47,6 +63,39 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   });
 
   const totalAmount = filtered.reduce((acc, o) => acc + o.amount, 0);
+
+  const handleCreateOrderSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericAmount = Number(amount);
+    if (!targetSiteId || !orderTitle.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setOrderError('Please select a website, provide a title, and enter a positive amount.');
+      return;
+    }
+
+    setOrderError(null);
+    setIsCreating(true);
+    try {
+      await onCreateOrder({
+        website_id: targetSiteId,
+        type: orderType,
+        title: orderTitle.trim(),
+        customerName: customerName.trim() || 'Customer',
+        customerEmail: customerEmail.trim() || 'customer@zaitoon.org',
+        amount: numericAmount,
+        currency: 'PKR',
+        paymentStatus,
+      });
+      setIsNewOrderOpen(false);
+      setOrderTitle('');
+      setCustomerName('');
+      setCustomerEmail('');
+      setAmount('');
+    } catch (err: any) {
+      setOrderError(err?.message || 'Failed to record order.');
+    } finally {
+      setIsCreating(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -62,11 +111,24 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
           </p>
         </div>
 
-        <div className="bg-[#18261A] border border-[#2A3E2D] px-4 py-2 rounded-xl text-xs flex items-center gap-3">
-          <span className="text-neutral-400">Filtered Volume:</span>
-          <span className="font-extrabold text-[#D4AF37] text-base">
-            PKR {totalAmount.toLocaleString()}
-          </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="bg-[#18261A] border border-[#2A3E2D] px-4 py-2 rounded-xl text-xs flex items-center gap-3">
+            <span className="text-neutral-400">Filtered Volume:</span>
+            <span className="font-extrabold text-[#D4AF37] text-base">
+              PKR {totalAmount.toLocaleString()}
+            </span>
+          </div>
+
+          <button
+            onClick={() => {
+              setOrderError(null);
+              setIsNewOrderOpen(true);
+            }}
+            className="flex items-center gap-2 bg-gradient-to-r from-[#D4AF37] to-[#B8972E] hover:from-[#E5C158] hover:to-[#C5A059] text-neutral-950 font-bold px-3.5 py-2 rounded-xl text-xs shadow-md shadow-[#D4AF37]/20 transition-all cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Record Order</span>
+          </button>
         </div>
       </div>
 
@@ -87,7 +149,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
           <select
             value={siteFilter}
             onChange={(e) => setSiteFilter(e.target.value)}
-            className="bg-[#1E2E21] border border-[#2D4532] text-neutral-300 rounded-xl px-3 py-2 focus:outline-none cursor-pointer"
+            className="bg-[#1E2E21] border border-[#2D4532] text-neutral-300 rounded-xl px-3 py-2 focus:outline-none cursor-pointer max-w-[220px]"
           >
             <option value="all" className="bg-[#18261A] text-white">All Websites</option>
             {websites.map((w) => (
@@ -127,66 +189,74 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#243526]">
-              {filtered.map((ord) => {
-                const site = websites.find((w) => w.id === ord.website_id);
-                return (
-                  <tr key={ord.id} className="hover:bg-[#1E2E21]/60 transition-colors">
-                    <td className="py-3.5 px-4 font-mono font-bold text-[#D4AF37]">
-                      {ord.referenceCode}
-                      <span className="block text-[10px] text-neutral-400 font-sans uppercase">
-                        {ord.type.replace(/_/g, ' ')}
-                      </span>
-                    </td>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-neutral-400">
+                    No orders or bookings matched the current filters.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((ord) => {
+                  const site = websites.find((w) => w.id === ord.website_id);
+                  return (
+                    <tr key={ord.id} className="hover:bg-[#1E2E21]/60 transition-colors">
+                      <td className="py-3.5 px-4 font-mono font-bold text-[#D4AF37]">
+                        {ord.referenceCode}
+                        <span className="block text-[10px] text-neutral-400 font-sans uppercase">
+                          {ord.type.replace(/_/g, ' ')}
+                        </span>
+                      </td>
 
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-white max-w-xs truncate">
-                        {ord.title}
-                      </div>
-                      <div className="text-[11px] text-neutral-400">
-                        {new Date(ord.createdAt).toLocaleDateString()}
-                      </div>
-                    </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-semibold text-white max-w-xs truncate">
+                          {ord.title}
+                        </div>
+                        <div className="text-[11px] text-neutral-400">
+                          {new Date(ord.createdAt).toLocaleDateString()}
+                        </div>
+                      </td>
 
-                    <td className="py-3.5 px-4 text-neutral-300 font-medium truncate max-w-[150px]">
-                      {site ? site.name : ord.website_id}
-                    </td>
+                      <td className="py-3.5 px-4 text-neutral-300 font-medium truncate max-w-[150px]">
+                        {site ? site.name : ord.website_id}
+                      </td>
 
-                    <td className="py-3.5 px-4">
-                      <div className="font-medium text-white">{ord.customerName}</div>
-                      <div className="text-[10px] text-neutral-400">{ord.customerEmail}</div>
-                    </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-medium text-white">{ord.customerName}</div>
+                        <div className="text-[10px] text-neutral-400">{ord.customerEmail}</div>
+                      </td>
 
-                    <td className="py-3.5 px-4 font-bold text-white">
-                      {ord.currency} {ord.amount.toLocaleString()}
-                    </td>
+                      <td className="py-3.5 px-4 font-bold text-white">
+                        {ord.currency} {ord.amount.toLocaleString()}
+                      </td>
 
-                    <td className="py-3.5 px-4">
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                          ord.paymentStatus === 'paid'
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                            : ord.paymentStatus === 'advance_paid'
-                            ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                            : ord.paymentStatus === 'escrow'
-                            ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
-                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                        }`}
-                      >
-                        {ord.paymentStatus.replace(/_/g, ' ')}
-                      </span>
-                    </td>
+                      <td className="py-3.5 px-4">
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
+                            ord.paymentStatus === 'paid'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                              : ord.paymentStatus === 'advance_paid'
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                              : ord.paymentStatus === 'escrow'
+                              ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                              : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                          }`}
+                        >
+                          {ord.paymentStatus.replace(/_/g, ' ')}
+                        </span>
+                      </td>
 
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        onClick={() => setInspectOrder(ord)}
-                        className="p-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] transition-colors"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
+                      <td className="py-3.5 px-4 text-right">
+                        <button
+                          onClick={() => setInspectOrder(ord)}
+                          className="p-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] transition-colors cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
@@ -239,6 +309,142 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* New Order / Booking Modal */}
+      {isNewOrderOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#18261A] border border-[#2D4532] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-3 border-b border-[#2C412F]">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <PlusCircle className="w-5 h-5 text-[#D4AF37]" />
+                Record New Order or Booking
+              </h3>
+              <button onClick={() => setIsNewOrderOpen(false)} className="text-neutral-400 hover:text-white">✕</button>
+            </div>
+
+            <form onSubmit={handleCreateOrderSubmit} className="space-y-3">
+              {orderError && (
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200">
+                  {orderError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Origin Website *</label>
+                <select
+                  value={targetSiteId}
+                  onChange={(e) => setTargetSiteId(e.target.value)}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                >
+                  {websites.map((w) => (
+                    <option key={w.id} value={w.id} className="bg-[#18261A]">
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Record Type</label>
+                  <select
+                    value={orderType}
+                    onChange={(e) => setOrderType(e.target.value as any)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  >
+                    <option value="ecommerce_order">E-Commerce Order</option>
+                    <option value="event_booking">Event Booking</option>
+                    <option value="course_admission">Course Admission</option>
+                    <option value="escrow_milestone">Escrow Milestone</option>
+                    <option value="test_registration">Test Registration</option>
+                    <option value="matrimonial_plan">Matrimonial Plan</option>
+                    <option value="property_inquiry">Property Deposit</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Payment Status</label>
+                  <select
+                    value={paymentStatus}
+                    onChange={(e) => setPaymentStatus(e.target.value as any)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  >
+                    <option value="paid">Paid</option>
+                    <option value="advance_paid">Advance Paid</option>
+                    <option value="escrow">Escrow</option>
+                    <option value="pending">Pending</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Order / Booking Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={orderTitle}
+                  onChange={(e) => setOrderTitle(e.target.value)}
+                  placeholder="e.g. Walima Stage Royal Package"
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Customer Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="Full Name"
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Amount (PKR) *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    placeholder="25000"
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Customer Email</label>
+                <input
+                  type="email"
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="customer@example.com"
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#2C412F]">
+                <button
+                  type="button"
+                  onClick={() => setIsNewOrderOpen(false)}
+                  className="px-4 py-2 text-neutral-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreating}
+                  className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {isCreating ? 'Saving...' : 'Save Record'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

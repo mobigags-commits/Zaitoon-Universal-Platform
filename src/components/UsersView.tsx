@@ -1,13 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   UserPlus,
   ShieldCheck,
-  CheckCircle2,
-  Lock,
-  Mail,
-  Smartphone,
   Globe,
+  AlertCircle,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
 import { User, Website } from '../types.js';
@@ -33,21 +30,71 @@ export const UsersView: React.FC<UsersViewProps> = ({
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState<User['role']>('website_admin');
   const [assignedWebsite, setAssignedWebsite] = useState<string>(websites[0]?.id || '*');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if ((!assignedWebsite || assignedWebsite === '*') && websites.length > 0) {
+      setAssignedWebsite(websites[0].id);
+    }
+  }, [websites]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !fullName) return;
+    setFormError(null);
+    if (!email.trim() || !fullName.trim()) {
+      setFormError('Full name and valid email address are required.');
+      return;
+    }
 
-    await onCreateUser({
-      email,
-      fullName,
-      role,
-      assignedWebsites: role === 'super_admin' || role === 'auditor' ? ['*'] : [assignedWebsite],
-    });
+    setIsSubmitting(true);
+    try {
+      await onCreateUser({
+        email: email.trim(),
+        fullName: fullName.trim(),
+        role,
+        assignedWebsites: role === 'super_admin' || role === 'auditor' ? ['*'] : [assignedWebsite || '*'],
+      });
 
-    setIsInviteOpen(false);
-    setEmail('');
-    setFullName('');
+      setIsInviteOpen(false);
+      setEmail('');
+      setFullName('');
+      setRole('website_admin');
+    } catch (err: any) {
+      setFormError(err.message || 'Failed to provision user');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleToggleStatus = async (user: User) => {
+    setActionError(null);
+    setUpdatingUserId(user.id);
+    try {
+      const nextStatus = user.status === 'active' ? 'suspended' : 'active';
+      await onUpdateUser(user.id, { status: nextStatus });
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to update user status');
+    } finally {
+      setUpdatingUserId(null);
+    }
+  };
+
+  const handleChangeRole = async (user: User, nextRole: User['role']) => {
+    setActionError(null);
+    setUpdatingUserId(user.id);
+    try {
+      await onUpdateUser(user.id, {
+        role: nextRole,
+        assignedWebsites: nextRole === 'super_admin' || nextRole === 'auditor' ? ['*'] : user.assignedWebsites,
+      });
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to update user role');
+    } finally {
+      setUpdatingUserId(null);
+    }
   };
 
   return (
@@ -65,13 +112,23 @@ export const UsersView: React.FC<UsersViewProps> = ({
         </div>
 
         <button
-          onClick={() => setIsInviteOpen(true)}
+          onClick={() => {
+            setFormError(null);
+            setIsInviteOpen(true);
+          }}
           className="flex items-center gap-2 bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold px-4 py-2 rounded-xl text-xs shadow-md shadow-[#D4AF37]/20 transition-all cursor-pointer"
         >
           <UserPlus className="w-4 h-4" />
           <span>Provision New User</span>
         </button>
       </div>
+
+      {actionError && (
+        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
 
       {/* Users Table */}
       <div className="bg-[#18261A] border border-[#2A3E2D] rounded-2xl overflow-hidden shadow-sm">
@@ -84,12 +141,20 @@ export const UsersView: React.FC<UsersViewProps> = ({
                 <th className="py-3 px-4">Website Permissions Scope</th>
                 <th className="py-3 px-4">MFA Status</th>
                 <th className="py-3 px-4">Last Activity</th>
-                <th className="py-3 px-4 text-right">Status</th>
+                <th className="py-3 px-4 text-right">Status & Access</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#243526]">
+              {users.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-neutral-400">
+                    No users found in central directory.
+                  </td>
+                </tr>
+              )}
               {users.map((u) => {
                 const isSuper = u.role === 'super_admin';
+                const isBusy = updatingUserId === u.id;
                 return (
                   <tr key={u.id} className="hover:bg-[#1E2E21]/60 transition-colors">
                     <td className="py-3.5 px-4">
@@ -102,18 +167,20 @@ export const UsersView: React.FC<UsersViewProps> = ({
                     </td>
 
                     <td className="py-3.5 px-4">
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider inline-flex items-center gap-1 ${
-                          u.role === 'super_admin'
-                            ? 'bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/30'
-                            : u.role === 'website_admin'
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                            : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                        }`}
-                      >
-                        <ShieldCheck className="w-3 h-3" />
-                        {u.role.replace(/_/g, ' ')}
-                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        <select
+                          value={u.role}
+                          disabled={isBusy}
+                          onChange={(e) => handleChangeRole(u, e.target.value as User['role'])}
+                          className="bg-[#1E2E21] border border-[#2D4532] rounded-lg px-2 py-1 text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                        >
+                          <option value="super_admin">super admin</option>
+                          <option value="website_admin">website admin</option>
+                          <option value="moderator">moderator</option>
+                          <option value="auditor">auditor</option>
+                        </select>
+                      </div>
                     </td>
 
                     <td className="py-3.5 px-4">
@@ -145,9 +212,25 @@ export const UsersView: React.FC<UsersViewProps> = ({
                     </td>
 
                     <td className="py-3.5 px-4 text-right">
-                      <span className="text-[10px] font-bold uppercase text-emerald-400">
-                        {u.status}
-                      </span>
+                      <div className="inline-flex items-center gap-2">
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
+                            u.status === 'active'
+                              ? 'text-emerald-400 bg-emerald-500/10'
+                              : 'text-rose-400 bg-rose-500/10'
+                          }`}
+                        >
+                          {u.status}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleToggleStatus(u)}
+                          className="px-2 py-1 rounded bg-[#223625] hover:bg-[#2C4530] text-neutral-200 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {isBusy ? '...' : u.status === 'active' ? 'Suspend' : 'Activate'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -166,8 +249,15 @@ export const UsersView: React.FC<UsersViewProps> = ({
                 <UserPlus className="w-5 h-5 text-[#D4AF37]" />
                 Provision System User
               </h3>
-              <button onClick={() => setIsInviteOpen(false)} className="text-neutral-400 hover:text-white">✕</button>
+              <button onClick={() => setIsInviteOpen(false)} className="text-neutral-400 hover:text-white cursor-pointer">✕</button>
             </div>
+
+            {formError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
 
             <form onSubmit={handleCreate} className="space-y-3">
               <div>
@@ -229,15 +319,16 @@ export const UsersView: React.FC<UsersViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsInviteOpen(false)}
-                  className="px-4 py-2 text-neutral-400 hover:text-white"
+                  className="px-4 py-2 text-neutral-400 hover:text-white cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold"
+                  disabled={isSubmitting}
+                  className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold disabled:opacity-50 cursor-pointer"
                 >
-                  Create User
+                  {isSubmitting ? 'Creating...' : 'Create User'}
                 </button>
               </div>
             </form>

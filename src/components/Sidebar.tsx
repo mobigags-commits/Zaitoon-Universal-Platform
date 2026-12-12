@@ -25,6 +25,8 @@ interface SidebarProps {
   websitesCount: number;
   submissionsCount: number;
   syncPendingCount: number;
+  isMobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
 interface MenuItem {
@@ -47,6 +49,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   websitesCount,
   submissionsCount,
   syncPendingCount,
+  isMobileOpen = false,
+  onCloseMobile,
 }) => {
   const t = translations[currentLang];
 
@@ -85,8 +89,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  return (
-    <aside className="w-64 shrink-0 bg-[#121C14] border-r border-[#243526] flex flex-col justify-between min-h-[calc(100vh-61px)]">
+  const sidebarContent = (
+    <aside className="w-64 shrink-0 bg-[#121C14] border-r border-[#243526] flex flex-col justify-between h-full min-h-[calc(100vh-61px)] overflow-y-auto">
       <div className="py-4 px-3 space-y-6">
         {menuSections.map((section, idx) => (
           <div key={idx} className="space-y-1">
@@ -100,7 +104,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 return (
                   <button
                     key={item.id}
-                    onClick={() => onSelectTab(item.id)}
+                    onClick={() => {
+                      onSelectTab(item.id);
+                      if (onCloseMobile) onCloseMobile();
+                    }}
                     className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all group cursor-pointer ${
                       isActive
                         ? 'bg-[#233827] text-white border-l-2 border-[#D4AF37] shadow-sm'
@@ -147,5 +154,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
     </aside>
+  );
+
+  return (
+    <>
+      <div className="hidden lg:block shrink-0">{sidebarContent}</div>
+      {isMobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            onClick={onCloseMobile}
+          />
+          <div className="relative z-10 h-full">{sidebarContent}</div>
+        </div>
+      )}
+    </>
   );
 };

@@ -8,6 +8,7 @@ import {
   Languages,
   CheckCircle2,
   RefreshCw,
+  Menu,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
 import { Website } from '../types.js';
@@ -22,6 +23,7 @@ interface HeaderProps {
   onPingAll: () => void;
   isPinging: boolean;
   activeTab: string;
+  onToggleMobileMenu?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -33,15 +35,25 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAddModal,
   onPingAll,
   isPinging,
+  onToggleMobileMenu,
 }) => {
   const t = translations[currentLang];
   const activeCount = websites.filter((w) => w.status === 'active').length;
 
   return (
     <header className="sticky top-0 z-40 bg-[#162218]/90 backdrop-blur-md border-b border-[#2C412F] text-white">
-      <div className="px-4 lg:px-6 py-3 flex items-center justify-between gap-4">
+      <div className="px-4 lg:px-6 py-3 flex items-center justify-between gap-3">
         {/* Brand identity */}
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {onToggleMobileMenu && (
+            <button
+              onClick={onToggleMobileMenu}
+              className="lg:hidden p-2 rounded-lg bg-[#1E2E21] border border-[#2D4532] text-neutral-200 hover:text-white"
+              aria-label="Toggle Menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          )}
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#D4AF37] via-[#B8972E] to-[#8C6D15] p-0.5 shadow-lg shadow-[#D4AF37]/10 flex items-center justify-center shrink-0">
             <div className="w-full h-full bg-[#18261A] rounded-[10px] flex items-center justify-center text-[#D4AF37] font-bold">
               <ShieldCheck className="w-5 h-5 text-[#D4AF37]" />

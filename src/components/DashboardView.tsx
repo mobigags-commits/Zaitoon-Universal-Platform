@@ -182,7 +182,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-[#D4AF37]">
-              PKR {metrics ? metrics.totalRevenuePKR.toLocaleString() : '164,800'}
+              PKR {metrics ? metrics.totalRevenuePKR.toLocaleString() : '0'}
             </span>
           </div>
           <div className="mt-2 text-xs text-neutral-400 flex items-center justify-between">
@@ -333,6 +333,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="divide-y divide-[#263A29]">
+            {submissions.length === 0 && (
+              <div className="py-8 text-center text-xs text-neutral-400">
+                No form submissions recorded yet.
+              </div>
+            )}
             {submissions.slice(0, 5).map((sub) => {
               const site = websites.find((w) => w.id === sub.website_id);
               return (

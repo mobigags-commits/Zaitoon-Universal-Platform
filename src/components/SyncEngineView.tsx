@@ -22,15 +22,21 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
   const [queue, setQueue] = useState<SyncOutbox[]>([]);
   const [status, setStatus] = useState<{ isSyncing: boolean; lastSyncTimestamp: string; pendingItems: number } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [isFetching, setIsFetching] = useState(true);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fetchSyncStatus = async () => {
+    setIsFetching(true);
+    setErrorMsg(null);
     try {
       const data = await api.getSyncOutbox();
       setQueue(data.queue);
       setStatus(data.status);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to load outbox sync status');
+    } finally {
+      setIsFetching(false);
     }
   };
 
@@ -41,12 +47,13 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
   const handleTriggerSync = async () => {
     setLoading(true);
     setSuccessMsg(null);
+    setErrorMsg(null);
     try {
       const res = await api.triggerSync();
       setSuccessMsg(res.message);
       await fetchSyncStatus();
     } catch (err: any) {
-      console.error(err);
+      setErrorMsg(err.message || 'Outbox synchronization failed');
     } finally {
       setLoading(false);
     }
@@ -78,8 +85,15 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
 
       {successMsg && (
         <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{successMsg}</span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
         </div>
       )}
 
@@ -148,22 +162,36 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
               </tr>
             </thead>
             <tbody className="divide-y divide-[#243526]">
-              {queue.map((item) => (
-                <tr key={item.id} className="hover:bg-[#1E2E21] font-mono text-[11px]">
-                  <td className="py-2.5 px-4 text-[#D4AF37]">{item.id}</td>
-                  <td className="py-2.5 px-4 text-white uppercase">{item.entityType}</td>
-                  <td className="py-2.5 px-4 text-neutral-400">{item.website_id}</td>
-                  <td className="py-2.5 px-4 text-cyan-300 font-bold">{item.operation}</td>
-                  <td className="py-2.5 px-4">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 uppercase">
-                      {item.status}
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-4 text-neutral-400">
-                    {new Date(item.lastAttempt).toLocaleTimeString()}
+              {isFetching && queue.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-neutral-400">
+                    Loading synchronization outbox queue...
                   </td>
                 </tr>
-              ))}
+              ) : queue.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 text-center text-neutral-400">
+                    Outbox queue is empty. All changes are reconciled.
+                  </td>
+                </tr>
+              ) : (
+                queue.map((item) => (
+                  <tr key={item.id} className="hover:bg-[#1E2E21] font-mono text-[11px]">
+                    <td className="py-2.5 px-4 text-[#D4AF37]">{item.id}</td>
+                    <td className="py-2.5 px-4 text-white uppercase">{item.entityType}</td>
+                    <td className="py-2.5 px-4 text-neutral-400">{item.website_id}</td>
+                    <td className="py-2.5 px-4 text-cyan-300 font-bold">{item.operation}</td>
+                    <td className="py-2.5 px-4">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 uppercase">
+                        {item.status}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 text-neutral-400">
+                      {new Date(item.lastAttempt).toLocaleTimeString()}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

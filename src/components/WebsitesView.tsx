@@ -49,6 +49,9 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
   const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [inspectWebsite, setInspectWebsite] = useState<Website | null>(null);
+  const [pendingDeleteSite, setPendingDeleteSite] = useState<Website | null>(null);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
 
   const categories: Array<{ id: string; label: string }> = [
     { id: 'all', label: 'All Categories' },
@@ -281,18 +284,17 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
 
                 <div className="flex items-center gap-1">
                   <button
-                    onClick={() => setInspectWebsite(site)}
+                    onClick={() => {
+                      setSettingsError(null);
+                      setInspectWebsite(site);
+                    }}
                     className="px-2.5 py-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] text-[11px] font-semibold transition-colors cursor-pointer"
                   >
                     Settings
                   </button>
                   <button
-                    onClick={() => {
-                      if (window.confirm(`${t.deleteWebsiteWarning}\nWebsite: ${site.name}`)) {
-                        onDeleteWebsite(site.id);
-                      }
-                    }}
-                    className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                    onClick={() => setPendingDeleteSite(site)}
+                    className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                     title="Deregister Connection (Safeguarded)"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -302,6 +304,11 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
             </div>
           );
         })}
+        {filtered.length === 0 && (
+          <div className="col-span-full bg-[#18261A] border border-[#2A3E2D] rounded-2xl p-8 text-center text-xs text-neutral-400">
+            No websites matched your search or filters.
+          </div>
+        )}
       </div>
 
       {/* Website Settings Modal */}
@@ -350,6 +357,12 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                 />
               </div>
 
+              {settingsError && (
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200">
+                  {settingsError}
+                </div>
+              )}
+
               <div>
                 <label className="block text-neutral-300 font-semibold mb-1">
                   Status
@@ -365,6 +378,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white focus:outline-none"
                 >
                   <option value="active">Active & Operational</option>
+                  <option value="disconnected">Disconnected / Pending Source</option>
                   <option value="maintenance">Maintenance Mode</option>
                   <option value="suspended">Suspended</option>
                 </select>
@@ -409,13 +423,58 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                 {t.cancel}
               </button>
               <button
+                disabled={isSavingSettings}
                 onClick={async () => {
-                  await onUpdateWebsite(inspectWebsite.id, inspectWebsite);
-                  setInspectWebsite(null);
+                  setIsSavingSettings(true);
+                  setSettingsError(null);
+                  try {
+                    await onUpdateWebsite(inspectWebsite.id, inspectWebsite);
+                    setInspectWebsite(null);
+                  } catch (err: any) {
+                    setSettingsError(err?.message || 'Failed to save changes.');
+                  } finally {
+                    setIsSavingSettings(false);
+                  }
                 }}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 shadow-md cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 shadow-md cursor-pointer disabled:opacity-50"
               >
-                {t.saveChanges}
+                {isSavingSettings ? 'Saving...' : t.saveChanges}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Deregister Confirmation Modal */}
+      {pendingDeleteSite && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#18261A] border border-rose-500/40 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
+            <div className="flex items-center gap-2 text-rose-300 font-bold text-base">
+              <AlertCircle className="w-5 h-5" />
+              <span>Deregister Website Connection</span>
+            </div>
+            <p className="text-neutral-300 leading-relaxed">
+              {t.deleteWebsiteWarning}
+            </p>
+            <div className="p-3 rounded-xl bg-[#121C14] border border-[#243526] font-mono text-white">
+              {pendingDeleteSite.name} ({pendingDeleteSite.id})
+            </div>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                onClick={() => setPendingDeleteSite(null)}
+                className="px-4 py-2 rounded-xl text-neutral-400 hover:text-white font-semibold"
+              >
+                {t.cancel}
+              </button>
+              <button
+                onClick={async () => {
+                  const id = pendingDeleteSite.id;
+                  setPendingDeleteSite(null);
+                  await onDeleteWebsite(id);
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+              >
+                {t.confirm}
               </button>
             </div>
           </div>

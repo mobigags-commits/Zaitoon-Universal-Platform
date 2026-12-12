@@ -1,6 +1,6 @@
 {
   "version": "1.0.0-enterprise",
-  "lastUpdated": "2026-11-07T22:56:44.432Z",
+  "lastUpdated": "2026-12-12T08:29:49.602Z",
   "websites": [
     {
       "id": "site_quran_academy",
@@ -375,6 +375,88 @@
       },
       "createdAt": "2026-03-05T12:00:00.000Z",
       "updatedAt": "2026-11-07T22:56:28.562Z"
+    },
+    {
+      "id": "site_ais_kw42mufr",
+      "name": "Zaitoon Cloud App — kw42mufr",
+      "slug": "ais-pre-kw42mufr",
+      "url": "https://ais-pre-kw42mufrh4jkhu4b6h6fgd-787765763288.asia-east1.run.app",
+      "domain": "ais-pre-kw42mufrh4jkhu4b6h6fgd-787765763288.asia-east1.run.app",
+      "category": "custom",
+      "description": "Registered Cloud Run application. Direct HTTP inspection returned 404 (unpublished or private preview). Integration adapter and API token prepared; awaiting source code inspection and active deployment.",
+      "status": "disconnected",
+      "integrationStatus": "adapter_prepared_awaiting_source",
+      "auditNote": "Probed 2026-12-04: HTTP 404 Page Not Found. Missing public deployment or source repository access. Use Client Integration SDK once app is active.",
+      "apiKey": "ztn_live_kw42mufr787765763288a1e9c041",
+      "webhookUrl": "https://ais-pre-kw42mufrh4jkhu4b6h6fgd-787765763288.asia-east1.run.app/api/zaitoon-webhook",
+      "syncStatus": "pending",
+      "health": {
+        "status": "down",
+        "latencyMs": 0,
+        "uptimePercentage": 0,
+        "lastChecked": "2026-12-12T08:24:49.790Z",
+        "httpStatus": 404
+      },
+      "settings": {
+        "adminEmail": "mobigags@gmail.com",
+        "modulesEnabled": [
+          "form_persistence",
+          "audit_logs"
+        ],
+        "allowPublicSubmissions": true,
+        "requireApproval": true,
+        "themeColor": "#1E2E21",
+        "customDomainStatus": "pending"
+      },
+      "stats": {
+        "totalSubmissions": 0,
+        "totalUsers": 1,
+        "totalOrders": 0,
+        "revenue": 0
+      },
+      "createdAt": "2026-12-12T08:24:49.790Z",
+      "updatedAt": "2026-12-12T08:24:49.790Z"
+    },
+    {
+      "id": "site_ais_y23jamiz",
+      "name": "Zaitoon Cloud App — y23jamiz",
+      "slug": "ais-pre-y23jamiz",
+      "url": "https://ais-pre-y23jamizdvg2gfh7vxa3pu-787765763288.asia-east1.run.app",
+      "domain": "ais-pre-y23jamizdvg2gfh7vxa3pu-787765763288.asia-east1.run.app",
+      "category": "custom",
+      "description": "Registered Cloud Run application. Direct HTTP inspection returned 404 (unpublished or private preview). Integration adapter and API token prepared; awaiting source code inspection and active deployment.",
+      "status": "disconnected",
+      "integrationStatus": "adapter_prepared_awaiting_source",
+      "auditNote": "Probed 2026-12-04: HTTP 404 Page Not Found. Missing public deployment or source repository access. Use Client Integration SDK once app is active.",
+      "apiKey": "ztn_live_y23jamiz787765763288b8d2f419",
+      "webhookUrl": "https://ais-pre-y23jamizdvg2gfh7vxa3pu-787765763288.asia-east1.run.app/api/zaitoon-webhook",
+      "syncStatus": "pending",
+      "health": {
+        "status": "down",
+        "latencyMs": 0,
+        "uptimePercentage": 0,
+        "lastChecked": "2026-12-12T08:24:49.790Z",
+        "httpStatus": 404
+      },
+      "settings": {
+        "adminEmail": "mobigags@gmail.com",
+        "modulesEnabled": [
+          "form_persistence",
+          "audit_logs"
+        ],
+        "allowPublicSubmissions": true,
+        "requireApproval": true,
+        "themeColor": "#1E2E21",
+        "customDomainStatus": "pending"
+      },
+      "stats": {
+        "totalSubmissions": 0,
+        "totalUsers": 1,
+        "totalOrders": 0,
+        "revenue": 0
+      },
+      "createdAt": "2026-12-12T08:24:49.790Z",
+      "updatedAt": "2026-12-12T08:24:49.790Z"
     }
   ],
   "users": [
@@ -680,6 +762,52 @@
     }
   ],
   "auditLogs": [
+    {
+      "id": "log_1797064189602_y2v8b",
+      "timestamp": "2026-12-12T08:29:49.602Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "SQL_QUERY_BLOCKED",
+      "resource": "PostgreSQL Console",
+      "ipAddress": "127.0.0.1",
+      "severity": "security",
+      "details": "Blocked destructive SQL statement: DROP TABLE zaitoon_websites;"
+    },
+    {
+      "id": "log_1797064189597_mnidk",
+      "timestamp": "2026-12-12T08:29:49.597Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "SQL_QUERY_EXECUTED",
+      "resource": "PostgreSQL Console",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Executed: SELECT * FROM zaitoon_orders LIMIT 5;"
+    },
+    {
+      "id": "log_reg_1797063889791_diiv",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "WEBSITE_ADAPTER_PREPARED",
+      "resource": "Website:site_ais_y23jamiz",
+      "website_id": "site_ais_y23jamiz",
+      "timestamp": "2026-12-12T08:24:49.790Z",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Registered https://ais-pre-y23jamizdvg2gfh7vxa3pu-787765763288.asia-east1.run.app with adapter prepared. Source inspection returned HTTP 404; awaiting active deployment/source access before marking connected."
+    },
+    {
+      "id": "log_reg_1797063889791_8q4u",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "WEBSITE_ADAPTER_PREPARED",
+      "resource": "Website:site_ais_kw42mufr",
+      "website_id": "site_ais_kw42mufr",
+      "timestamp": "2026-12-12T08:24:49.790Z",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Registered https://ais-pre-kw42mufrh4jkhu4b6h6fgd-787765763288.asia-east1.run.app with adapter prepared. Source inspection returned HTTP 404; awaiting active deployment/source access before marking connected."
+    },
     {
       "id": "log_1794092204432_t9nor",
       "timestamp": "2026-11-07T22:56:44.432Z",

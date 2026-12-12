@@ -35,6 +35,8 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
     reactHookSnippet: string;
     apiUrl: string;
   } | null>(null);
+  const [snippetLoading, setSnippetLoading] = useState(false);
+  const [snippetError, setSnippetError] = useState<string | null>(null);
 
   const [copiedType, setCopiedType] = useState<string | null>(null);
   const [activeSnippetTab, setActiveSnippetTab] = useState<'react' | 'html' | 'audit'>('react');
@@ -43,26 +45,58 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
   const [testFormKey, setTestFormKey] = useState('contact_or_inquiry');
   const [testName, setTestName] = useState('Ahmad Raza');
   const [testEmail, setTestEmail] = useState('ahmad.raza@example.pk');
-  const [testMessage, setTestMessage] = useState('Testing live API submission from Vercel adapter.');
+  const [testMessage, setTestMessage] = useState('Testing live API submission from adapter.');
   const [testLoading, setTestLoading] = useState(false);
   const [testResult, setTestResult] = useState<any>(null);
 
   useEffect(() => {
-    if (activeSiteId) {
-      api.getIntegrationSnippet(activeSiteId).then((data) => {
+    if (selectedWebsiteId && selectedWebsiteId !== 'all') {
+      setActiveSiteId(selectedWebsiteId);
+    } else if (!activeSiteId && websites.length > 0) {
+      setActiveSiteId(websites[0].id);
+    }
+  }, [selectedWebsiteId, websites]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeSiteId) {
+      setSnippetData(null);
+      return;
+    }
+    setSnippetLoading(true);
+    setSnippetError(null);
+    api
+      .getIntegrationSnippet(activeSiteId)
+      .then((data) => {
+        if (cancelled) return;
         setSnippetData({
           htmlSnippet: data.htmlSnippet,
           reactHookSnippet: data.reactHookSnippet,
           apiUrl: data.apiUrl,
         });
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setSnippetError(err.message || 'Failed to load integration snippet');
+        setSnippetData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSnippetLoading(false);
       });
-    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [activeSiteId]);
 
-  const copyToClipboard = (text: string, type: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedType(type);
-    setTimeout(() => setCopiedType(null), 2000);
+  const copyToClipboard = async (text: string, type: string) => {
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedType(type);
+      setTimeout(() => setCopiedType(null), 2000);
+    } catch {
+      setSnippetError('Clipboard write failed — please copy manually.');
+    }
   };
 
   const handleSendTestPayload = async (e: React.FormEvent) => {
@@ -170,12 +204,25 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
             </div>
 
             {/* Code Box */}
-            <div className="p-4 relative bg-[#0D140E]">
-              {activeSnippetTab === 'react' && snippetData && (
+            <div className="p-4 relative bg-[#0D140E] min-h-[180px]">
+              {snippetError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2 mb-3">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{snippetError}</span>
+                </div>
+              )}
+
+              {snippetLoading && activeSnippetTab !== 'audit' && (
+                <div className="py-10 text-center text-xs text-neutral-400 animate-pulse">
+                  Loading SDK adapter snippet...
+                </div>
+              )}
+
+              {!snippetLoading && activeSnippetTab === 'react' && snippetData && (
                 <div>
                   <button
                     onClick={() => copyToClipboard(snippetData.reactHookSnippet, 'react')}
-                    className="absolute top-6 right-6 p-2 rounded-lg bg-[#223625] hover:bg-[#2D4530] text-[#D4AF37] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    className="absolute top-6 right-6 p-2 rounded-lg bg-[#223625] hover:bg-[#2D4530] text-[#D4AF37] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     {copiedType === 'react' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedType === 'react' ? 'Copied' : 'Copy Hook'}</span>
@@ -186,11 +233,11 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                 </div>
               )}
 
-              {activeSnippetTab === 'html' && snippetData && (
+              {!snippetLoading && activeSnippetTab === 'html' && snippetData && (
                 <div>
                   <button
                     onClick={() => copyToClipboard(snippetData.htmlSnippet, 'html')}
-                    className="absolute top-6 right-6 p-2 rounded-lg bg-[#223625] hover:bg-[#2D4530] text-[#D4AF37] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    className="absolute top-6 right-6 p-2 rounded-lg bg-[#223625] hover:bg-[#2D4530] text-[#D4AF37] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     {copiedType === 'html' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedType === 'html' ? 'Copied' : 'Copy Script'}</span>
@@ -292,7 +339,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
             <button
               type="submit"
-              disabled={testLoading}
+              disabled={testLoading || !activeSiteId}
               className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#B8972E] text-neutral-950 font-bold transition-all disabled:opacity-50 cursor-pointer shadow-md"
             >
               <Send className="w-3.5 h-3.5" />

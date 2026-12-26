@@ -299,14 +299,61 @@ export const api = {
   deleteNotification: (id: string) =>
     request<{ success: boolean }>(`/notifications/${id}`, { method: 'DELETE' }),
 
-  // Integrations SDK
+  // Integrations SDK & HTTPS APIs / Links Directory
   getIntegrationSnippet: (website_id: string) =>
     request<{
       website: Website;
       apiUrl: string;
+      apiBaseUrl?: string;
       htmlSnippet: string;
       reactHookSnippet: string;
+      curlSnippet?: string;
+      endpoints?: Record<string, string>;
     }>(`/integrations/${website_id}/snippet`),
+
+  getEndpointsDirectory: () =>
+    request<{
+      name: string;
+      version: string;
+      baseUrl: string;
+      apiBaseUrl: string;
+      protocol: string;
+      totalEndpoints: number;
+      openApiUrl: string;
+      endpoints: Array<{
+        group: string;
+        method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+        path: string;
+        url: string;
+        description: string;
+        auth: string;
+      }>;
+    }>('/endpoints'),
+
+  getLinksDirectory: () =>
+    request<{
+      baseUrl: string;
+      apiBaseUrl: string;
+      platformLinks: Record<string, string>;
+      websites: Array<{
+        id: string;
+        name: string;
+        category: string;
+        status: string;
+        websiteUrl: string;
+        links: {
+          liveSite: string;
+          submissionsApi: string;
+          ordersApi: string;
+          submissionsCsv: string;
+          sdkSnippet: string;
+          sitemapXml: string;
+          robotsTxt: string;
+          schemaJson: string;
+          pingEndpoint: string;
+        };
+      }>;
+    }>('/links'),
 
   // Security & Audit
   getSecurityStats: () =>

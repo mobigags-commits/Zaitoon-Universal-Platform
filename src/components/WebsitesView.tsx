@@ -544,6 +544,46 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   </p>
                 )}
               </div>
+
+              <div className="pt-2">
+                <span className="block text-[10px] uppercase font-bold text-neutral-400 mb-1.5">
+                  Direct HTTPS Links
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <a
+                    href={`/api/v1/seo/${inspectWebsite.id}/sitemap.xml`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-[#121C14] border border-[#243526] text-emerald-300 hover:border-[#D4AF37]/50 text-[11px] font-semibold"
+                  >
+                    sitemap.xml
+                  </a>
+                  <a
+                    href={`/api/v1/seo/${inspectWebsite.id}/robots.txt`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-[#121C14] border border-[#243526] text-neutral-200 hover:border-[#D4AF37]/50 text-[11px] font-semibold"
+                  >
+                    robots.txt
+                  </a>
+                  <a
+                    href={`/api/v1/seo/${inspectWebsite.id}/schema.json`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-[#121C14] border border-[#243526] text-[#D4AF37] hover:border-[#D4AF37]/50 text-[11px] font-semibold"
+                  >
+                    schema.json
+                  </a>
+                  <a
+                    href={`/api/v1/integrations/${inspectWebsite.id}/snippet`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-[#121C14] border border-[#243526] text-cyan-300 hover:border-[#D4AF37]/50 text-[11px] font-semibold"
+                  >
+                    API Snippet JSON
+                  </a>
+                </div>
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#2C412F]">

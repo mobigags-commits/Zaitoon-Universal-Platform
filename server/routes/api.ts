@@ -39,6 +39,276 @@ export const apiRouter = express.Router();
 // Configurable per-IP / per-API-key rate limiter
 apiRouter.use(apiRateLimiter);
 
+const DEFAULT_PUBLIC_HTTPS_ORIGIN = 'https://ais-pre-2k75n5d36cxtgwaugtx47d-787765763288.asia-east1.run.app';
+
+/**
+ * Resolves a safe public HTTPS base URL for API docs, links, sitemaps, and SDK snippets.
+ * Prefers APP_URL when configured; upgrades non-local origins to https:// and guards host syntax.
+ */
+function resolveHttpsBaseUrl(req: Request): string {
+  const envUrl = String(process.env.APP_URL || '').trim();
+  if (envUrl && envUrl !== 'MY_APP_URL') {
+    try {
+      const parsed = new URL(envUrl);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+        if (!isLocal) parsed.protocol = 'https:';
+        return parsed.origin;
+      }
+    } catch {
+      // fall through to safe host inspection
+    }
+  }
+
+  const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  const safeHostPattern = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
+  if (rawHost && safeHostPattern.test(rawHost)) {
+    const hostOnly = rawHost.split(':')[0].toLowerCase();
+    const isLocal = hostOnly === 'localhost' || hostOnly === '127.0.0.1';
+    if (!isLocal) {
+      return `https://${rawHost}`;
+    }
+    const proto = String(req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+    return `${proto === 'https' ? 'https' : 'http'}://${rawHost}`;
+  }
+
+  return DEFAULT_PUBLIC_HTTPS_ORIGIN;
+}
+
+interface EndpointSpec {
+  group: string;
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path: string;
+  description: string;
+  auth: 'Public' | 'Bearer API Key / Admin' | 'Admin';
+}
+
+const API_ENDPOINTS_SPEC: EndpointSpec[] = [
+  // Core & Docs
+  { group: 'Core & Docs', method: 'GET', path: '/', description: 'API index & HTTPS discovery links', auth: 'Public' },
+  { group: 'Core & Docs', method: 'GET', path: '/health', description: 'Live API health, storage size & backup scheduler status', auth: 'Public' },
+  { group: 'Core & Docs', method: 'GET', path: '/dashboard', description: 'Aggregated dashboard metrics & recent activity', auth: 'Admin' },
+  { group: 'Core & Docs', method: 'GET', path: '/endpoints', description: 'Full machine-readable HTTPS API endpoint catalog', auth: 'Public' },
+  { group: 'Core & Docs', method: 'GET', path: '/links', description: 'All platform & connected website HTTPS links directory', auth: 'Public' },
+  { group: 'Core & Docs', method: 'GET', path: '/openapi.json', description: 'OpenAPI 3.1.0 schema (Postman / Insomnia / Swagger)', auth: 'Public' },
+
+  // Websites
+  { group: 'Websites', method: 'GET', path: '/websites', description: 'List all registered websites & health telemetry', auth: 'Admin' },
+  { group: 'Websites', method: 'GET', path: '/websites/:id', description: 'Fetch single website record by website_id', auth: 'Admin' },
+  { group: 'Websites', method: 'POST', path: '/websites', description: 'Register a new website (unlimited network expansion)', auth: 'Admin' },
+  { group: 'Websites', method: 'PUT', path: '/websites/:id', description: 'Update website settings, domain, webhook, or status', auth: 'Admin' },
+  { group: 'Websites', method: 'POST', path: '/websites/ping-all', description: 'Run live HTTPS health ping on all websites', auth: 'Admin' },
+  { group: 'Websites', method: 'POST', path: '/websites/:id/ping', description: 'Run live HTTPS health ping on a single website', auth: 'Admin' },
+  { group: 'Websites', method: 'POST', path: '/websites/:id/test-webhook', description: 'Send a live test event to the website webhook URL', auth: 'Admin' },
+  { group: 'Websites', method: 'POST', path: '/websites/:id/regenerate-key', description: 'Rotate cryptographic Bearer API key for a website', auth: 'Admin' },
+  { group: 'Websites', method: 'DELETE', path: '/websites/:id', description: 'Safely deregister website (creates pre-delete backup)', auth: 'Admin' },
+
+  // Submissions
+  { group: 'Submissions', method: 'GET', path: '/submissions', description: 'Query form submissions (filter by website_id, status, search)', auth: 'Bearer API Key / Admin' },
+  { group: 'Submissions', method: 'POST', path: '/submissions', description: 'Submit form/lead/admission data via HTTPS Bearer key', auth: 'Bearer API Key / Admin' },
+  { group: 'Submissions', method: 'GET', path: '/submissions/export?format=csv', description: 'Export submissions as CSV file', auth: 'Admin' },
+  { group: 'Submissions', method: 'GET', path: '/submissions/export?format=json', description: 'Export submissions as JSON file', auth: 'Admin' },
+  { group: 'Submissions', method: 'PUT', path: '/submissions/:id', description: 'Update submission details and reviewer notes', auth: 'Admin' },
+  { group: 'Submissions', method: 'PUT', path: '/submissions/:id/status', description: 'Update single submission approval status', auth: 'Admin' },
+  { group: 'Submissions', method: 'POST', path: '/submissions/bulk-status', description: 'Bulk approve, mark in_review, or reject submissions', auth: 'Admin' },
+  { group: 'Submissions', method: 'DELETE', path: '/submissions/:id', description: 'Delete submission record', auth: 'Admin' },
+
+  // Orders & Bookings
+  { group: 'Orders & Bookings', method: 'GET', path: '/orders', description: 'List orders & bookings (filter by website_id, type, status)', auth: 'Admin' },
+  { group: 'Orders & Bookings', method: 'POST', path: '/orders', description: 'Create new order or booking record', auth: 'Bearer API Key / Admin' },
+  { group: 'Orders & Bookings', method: 'PUT', path: '/orders/:id', description: 'Update payment or fulfillment status', auth: 'Admin' },
+  { group: 'Orders & Bookings', method: 'DELETE', path: '/orders/:id', description: 'Delete order record and sync revenue stats', auth: 'Admin' },
+  { group: 'Orders & Bookings', method: 'GET', path: '/orders/export?format=csv', description: 'Export orders ledger as CSV', auth: 'Admin' },
+  { group: 'Orders & Bookings', method: 'GET', path: '/orders/export?format=json', description: 'Export orders ledger as JSON', auth: 'Admin' },
+
+  // Backups & Recovery
+  { group: 'Backups & Recovery', method: 'GET', path: '/backups', description: 'List real disk-backed snapshots & scheduler status', auth: 'Admin' },
+  { group: 'Backups & Recovery', method: 'POST', path: '/backups/create', description: 'Create new SHA-256 verified disk backup snapshot', auth: 'Admin' },
+  { group: 'Backups & Recovery', method: 'POST', path: '/backups/:id/verify', description: 'Verify disk existence & SHA-256 integrity checksum', auth: 'Admin' },
+  { group: 'Backups & Recovery', method: 'GET', path: '/backups/:id/download', description: 'Download verified JSON backup snapshot', auth: 'Admin' },
+  { group: 'Backups & Recovery', method: 'GET', path: '/backups/:id/export-sql', description: 'Export snapshot as PostgreSQL .sql dump', auth: 'Admin' },
+  { group: 'Backups & Recovery', method: 'POST', path: '/backups/import', description: 'Upload/import JSON backup archive (optional instant restore)', auth: 'Admin' },
+  { group: 'Backups & Recovery', method: 'POST', path: '/backups/:id/restore', description: 'Safely restore snapshot (auto pre-restore safety backup)', auth: 'Admin' },
+  { group: 'Backups & Recovery', method: 'GET', path: '/backups/schedule', description: 'Get automated backup scheduler settings', auth: 'Admin' },
+  { group: 'Backups & Recovery', method: 'PUT', path: '/backups/schedule', description: 'Update auto-backup interval & retention settings', auth: 'Admin' },
+  { group: 'Backups & Recovery', method: 'DELETE', path: '/backups/:id', description: 'Delete backup snapshot record and disk file', auth: 'Admin' },
+
+  // Database & Sync
+  { group: 'Database & Sync', method: 'GET', path: '/database/schema', description: 'Inspect all 8 central database tables & live byte sizes', auth: 'Admin' },
+  { group: 'Database & Sync', method: 'GET', path: '/database/export?format=sql', description: 'Download full database PostgreSQL .sql dump', auth: 'Admin' },
+  { group: 'Database & Sync', method: 'GET', path: '/database/export?format=json', description: 'Download full database JSON archive', auth: 'Admin' },
+  { group: 'Database & Sync', method: 'POST', path: '/database/query', description: 'Execute safe read-only SELECT SQL query', auth: 'Admin' },
+  { group: 'Database & Sync', method: 'GET', path: '/sync/outbox', description: 'View synchronization outbox queue & status', auth: 'Admin' },
+  { group: 'Database & Sync', method: 'POST', path: '/sync/trigger', description: 'Reconcile all queued synchronization items', auth: 'Admin' },
+  { group: 'Database & Sync', method: 'POST', path: '/sync/retry/:id', description: 'Retry a single outbox event item', auth: 'Admin' },
+  { group: 'Database & Sync', method: 'POST', path: '/sync/clear-synced', description: 'Clear already-synced historical outbox entries', auth: 'Admin' },
+  { group: 'Database & Sync', method: 'DELETE', path: '/sync/outbox/:id', description: 'Delete single outbox entry', auth: 'Admin' },
+
+  // Users, Security & Settings
+  { group: 'Users & Security', method: 'GET', path: '/users', description: 'List all platform user accounts & roles', auth: 'Admin' },
+  { group: 'Users & Security', method: 'POST', path: '/users', description: 'Create user account with role assignment', auth: 'Admin' },
+  { group: 'Users & Security', method: 'PUT', path: '/users/:id', description: 'Update user role, assigned websites, status, or MFA', auth: 'Admin' },
+  { group: 'Users & Security', method: 'DELETE', path: '/users/:id', description: 'Delete user (protects last active super_admin)', auth: 'Admin' },
+  { group: 'Users & Security', method: 'GET', path: '/security/stats', description: 'Live security KPIs, rate limit & MFA coverage', auth: 'Admin' },
+  { group: 'Users & Security', method: 'GET', path: '/security/audit-logs', description: 'Fetch append-only audit log entries', auth: 'Admin' },
+  { group: 'Users & Security', method: 'GET', path: '/security/audit-logs/export?format=csv', description: 'Export audit logs as CSV', auth: 'Admin' },
+  { group: 'Users & Security', method: 'GET', path: '/security/audit-logs/export?format=json', description: 'Export audit logs as JSON', auth: 'Admin' },
+  { group: 'Users & Security', method: 'GET', path: '/settings', description: 'Fetch global platform settings & storage info', auth: 'Admin' },
+  { group: 'Users & Security', method: 'PUT', path: '/settings', description: 'Update global platform & rate-limit settings', auth: 'Admin' },
+
+  // Notifications, SDK & SEO
+  { group: 'Notifications & SEO', method: 'GET', path: '/notifications', description: 'Fetch notifications list & unread count', auth: 'Admin' },
+  { group: 'Notifications & SEO', method: 'POST', path: '/notifications/read-all', description: 'Mark all notifications as read', auth: 'Admin' },
+  { group: 'Notifications & SEO', method: 'POST', path: '/notifications/:id/read', description: 'Mark single notification as read', auth: 'Admin' },
+  { group: 'Notifications & SEO', method: 'DELETE', path: '/notifications/:id', description: 'Delete notification alert', auth: 'Admin' },
+  { group: 'Notifications & SEO', method: 'GET', path: '/integrations/:website_id/snippet', description: 'Generate HTTPS JS/React/cURL SDK snippet & links', auth: 'Admin' },
+  { group: 'Notifications & SEO', method: 'PUT', path: '/seo/:website_id', description: 'Save persistent SEO metadata & AdSense settings', auth: 'Admin' },
+  { group: 'Notifications & SEO', method: 'GET', path: '/seo/:website_id/sitemap.xml', description: 'Live XML sitemap for a connected website', auth: 'Public' },
+  { group: 'Notifications & SEO', method: 'GET', path: '/seo/:website_id/robots.txt', description: 'Live robots.txt directive for a connected website', auth: 'Public' },
+  { group: 'Notifications & SEO', method: 'GET', path: '/seo/:website_id/schema.json', description: 'Live Schema.org JSON-LD metadata endpoint', auth: 'Public' },
+];
+
+// API Root Discovery Index
+apiRouter.get('/', (req: Request, res: Response) => {
+  const baseUrl = resolveHttpsBaseUrl(req);
+  const apiBaseUrl = `${baseUrl}/api/v1`;
+  res.json({
+    name: 'Zaitoon Core API',
+    version: '1.0.0',
+    protocol: 'https',
+    baseUrl,
+    apiBaseUrl,
+    links: {
+      health: `${apiBaseUrl}/health`,
+      endpoints: `${apiBaseUrl}/endpoints`,
+      linksDirectory: `${apiBaseUrl}/links`,
+      openApi: `${apiBaseUrl}/openapi.json`,
+      websites: `${apiBaseUrl}/websites`,
+      submissions: `${apiBaseUrl}/submissions`,
+      backups: `${apiBaseUrl}/backups`,
+    },
+  });
+});
+
+// Complete HTTPS API Endpoints Directory
+apiRouter.get('/endpoints', (req: Request, res: Response) => {
+  const baseUrl = resolveHttpsBaseUrl(req);
+  const apiBaseUrl = `${baseUrl}/api/v1`;
+  res.json({
+    name: 'Zaitoon Core API',
+    version: '1.0.0',
+    baseUrl,
+    apiBaseUrl,
+    protocol: 'https',
+    totalEndpoints: API_ENDPOINTS_SPEC.length,
+    openApiUrl: `${apiBaseUrl}/openapi.json`,
+    endpoints: API_ENDPOINTS_SPEC.map((ep) => ({
+      ...ep,
+      url: `${apiBaseUrl}${ep.path}`,
+    })),
+  });
+});
+
+// Complete HTTPS Links Directory (Platform + Every Connected Website)
+apiRouter.get('/links', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const baseUrl = resolveHttpsBaseUrl(req);
+  const apiBaseUrl = `${baseUrl}/api/v1`;
+
+  res.json({
+    baseUrl,
+    apiBaseUrl,
+    platformLinks: {
+      dashboard: baseUrl,
+      apiRoot: apiBaseUrl,
+      health: `${apiBaseUrl}/health`,
+      endpointsCatalog: `${apiBaseUrl}/endpoints`,
+      openApiSpec: `${apiBaseUrl}/openapi.json`,
+      databaseExportSql: `${apiBaseUrl}/database/export?format=sql`,
+      databaseExportJson: `${apiBaseUrl}/database/export?format=json`,
+      submissionsExportCsv: `${apiBaseUrl}/submissions/export?format=csv`,
+      ordersExportCsv: `${apiBaseUrl}/orders/export?format=csv`,
+      auditLogsExportCsv: `${apiBaseUrl}/security/audit-logs/export?format=csv`,
+    },
+    websites: db.websites.map((site) => {
+      const normalizedSiteUrl = site.url.startsWith('http://') && !site.url.includes('localhost')
+        ? site.url.replace(/^http:\/\//i, 'https://')
+        : site.url;
+      return {
+        id: site.id,
+        name: site.name,
+        category: site.category,
+        status: site.status,
+        websiteUrl: normalizedSiteUrl,
+        links: {
+          liveSite: normalizedSiteUrl,
+          submissionsApi: `${apiBaseUrl}/submissions?website_id=${encodeURIComponent(site.id)}`,
+          ordersApi: `${apiBaseUrl}/orders?website_id=${encodeURIComponent(site.id)}`,
+          submissionsCsv: `${apiBaseUrl}/submissions/export?format=csv&website_id=${encodeURIComponent(site.id)}`,
+          sdkSnippet: `${apiBaseUrl}/integrations/${encodeURIComponent(site.id)}/snippet`,
+          sitemapXml: `${apiBaseUrl}/seo/${encodeURIComponent(site.id)}/sitemap.xml`,
+          robotsTxt: `${apiBaseUrl}/seo/${encodeURIComponent(site.id)}/robots.txt`,
+          schemaJson: `${apiBaseUrl}/seo/${encodeURIComponent(site.id)}/schema.json`,
+          pingEndpoint: `${apiBaseUrl}/websites/${encodeURIComponent(site.id)}/ping`,
+        },
+      };
+    }),
+  });
+});
+
+// Live OpenAPI 3.1.0 Specification
+apiRouter.get('/openapi.json', (req: Request, res: Response) => {
+  const baseUrl = resolveHttpsBaseUrl(req);
+  const apiBaseUrl = `${baseUrl}/api/v1`;
+  const paths: Record<string, Record<string, any>> = {};
+
+  for (const ep of API_ENDPOINTS_SPEC) {
+    const cleanPath = ep.path.split('?')[0].replace(/:([a-zA-Z0-9_]+)/g, '{$1}');
+    const methodKey = ep.method.toLowerCase();
+    if (!paths[cleanPath]) paths[cleanPath] = {};
+    const paramNames = Array.from(cleanPath.matchAll(/\{([a-zA-Z0-9_]+)\}/g)).map((m) => m[1]);
+    paths[cleanPath][methodKey] = {
+      tags: [ep.group],
+      summary: ep.description,
+      parameters: paramNames.map((name) => ({
+        name,
+        in: 'path',
+        required: true,
+        schema: { type: 'string' },
+      })),
+      ...(ep.auth !== 'Public' ? { security: [{ BearerAuth: [] }] } : {}),
+      responses: {
+        '200': { description: 'Success' },
+      },
+    };
+  }
+
+  res.json({
+    openapi: '3.1.0',
+    info: {
+      title: 'Zaitoon Core API',
+      version: '1.0.0',
+      description: 'Central HTTPS REST API for Zaitoon Universal Platform.',
+    },
+    servers: [
+      {
+        url: apiBaseUrl,
+        description: 'Live HTTPS Core API Server',
+      },
+    ],
+    components: {
+      securitySchemes: {
+        BearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'Zaitoon Website API Key',
+        },
+      },
+    },
+    paths,
+  });
+});
+
 // Helper: Authenticate & check tenant context
 function getActor(req: Request) {
   const authHeader = req.headers.authorization;
@@ -1786,11 +2056,8 @@ apiRouter.get('/integrations/:website_id/snippet', (req: Request, res: Response)
   const site = db.websites.find((w) => w.id === req.params.website_id);
   if (!site) return res.status(404).json({ error: 'Website not found' });
 
-  const envUrl = process.env.APP_URL;
-  const fallbackOrigin = req.get('host') ? `${req.protocol}://${req.get('host')}` : 'https://ais-dev-2k75n5d36cxtgwaugtx47d-787765763288.asia-east1.run.app';
-  const apiUrl = envUrl && envUrl !== 'MY_APP_URL' && envUrl.startsWith('http')
-    ? envUrl.replace(/\/$/, '')
-    : fallbackOrigin;
+  const apiUrl = resolveHttpsBaseUrl(req);
+  const apiBaseUrl = `${apiUrl}/api/v1`;
 
   const htmlSnippet = `<!-- ============================================== -->
 <!-- ZAITOON UNIVERSAL PLATFORM CLIENT ADAPTER     -->
@@ -1799,7 +2066,7 @@ apiRouter.get('/integrations/:website_id/snippet', (req: Request, res: Response)
 <script>
   window.ZAITOON_CONFIG = {
     websiteId: "${site.id}",
-    apiUrl: "${apiUrl}/api/v1",
+    apiUrl: "${apiBaseUrl}",
     apiKey: "${site.apiKey}"
   };
 
@@ -1827,7 +2094,7 @@ apiRouter.get('/integrations/:website_id/snippet', (req: Request, res: Response)
 
   const reactHookSnippet = `import { useState } from 'react';
 
-const ZAITOON_API_URL = "${apiUrl}/api/v1";
+const ZAITOON_API_URL = "${apiBaseUrl}";
 const WEBSITE_ID = "${site.id}";
 const API_KEY = "${site.apiKey}";
 
@@ -1870,11 +2137,37 @@ export function useZaitoonForm(formKey: string) {
   return { submit, loading, success, error };
 }`;
 
+  const curlSnippet = `curl -X POST "${apiBaseUrl}/submissions" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer ${site.apiKey}" \\
+  -d '{
+    "website_id": "${site.id}",
+    "formKey": "contact_or_inquiry",
+    "customerName": "Sample User",
+    "customerEmail": "user@example.com",
+    "data": { "message": "Hello from ${site.name}" }
+  }'`;
+
+  const endpoints = {
+    submissionsPost: `${apiBaseUrl}/submissions`,
+    submissionsList: `${apiBaseUrl}/submissions?website_id=${encodeURIComponent(site.id)}`,
+    submissionsCsv: `${apiBaseUrl}/submissions/export?format=csv&website_id=${encodeURIComponent(site.id)}`,
+    ordersList: `${apiBaseUrl}/orders?website_id=${encodeURIComponent(site.id)}`,
+    healthPing: `${apiBaseUrl}/websites/${encodeURIComponent(site.id)}/ping`,
+    testWebhook: `${apiBaseUrl}/websites/${encodeURIComponent(site.id)}/test-webhook`,
+    sitemapXml: `${apiBaseUrl}/seo/${encodeURIComponent(site.id)}/sitemap.xml`,
+    robotsTxt: `${apiBaseUrl}/seo/${encodeURIComponent(site.id)}/robots.txt`,
+    schemaJson: `${apiBaseUrl}/seo/${encodeURIComponent(site.id)}/schema.json`,
+  };
+
   res.json({
     website: site,
     apiUrl,
+    apiBaseUrl,
     htmlSnippet,
     reactHookSnippet,
+    curlSnippet,
+    endpoints,
   });
 });
 
@@ -2037,7 +2330,7 @@ ${allow ? 'Allow: /' : 'Disallow: /'}
 Disallow: /admin/
 Disallow: /api/
 
-Sitemap: ${req.protocol}://${req.get('host')}/api/v1/seo/${site.id}/sitemap.xml
+Sitemap: ${resolveHttpsBaseUrl(req)}/api/v1/seo/${site.id}/sitemap.xml
 `;
   res.header('Content-Type', 'text/plain; charset=utf-8');
   res.send(robots);

@@ -2,12 +2,10 @@ import React, { useState, useEffect } from 'react';
 import {
   RefreshCw,
   CheckCircle2,
-  Clock,
   AlertTriangle,
-  Play,
   RotateCw,
-  Zap,
   Layers,
+  Trash2,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
 import { SyncOutbox } from '../types.js';
@@ -22,6 +20,8 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
   const [queue, setQueue] = useState<SyncOutbox[]>([]);
   const [status, setStatus] = useState<{ isSyncing: boolean; lastSyncTimestamp: string; pendingItems: number } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const [isFetching, setIsFetching] = useState(true);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -59,6 +59,50 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
     }
   };
 
+  const handleRetryItem = async (id: string) => {
+    setRetryingId(id);
+    setSuccessMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await api.retrySyncItem(id);
+      setSuccessMsg(res.message);
+      await fetchSyncStatus();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Retry failed');
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
+  const handleDeleteItem = async (id: string) => {
+    setSuccessMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await api.deleteSyncItem(id);
+      setSuccessMsg(res.message);
+      await fetchSyncStatus();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Delete failed');
+    }
+  };
+
+  const handleClearSynced = async () => {
+    setClearing(true);
+    setSuccessMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await api.clearSyncedOutbox();
+      setSuccessMsg(res.message);
+      await fetchSyncStatus();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Clear history failed');
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const syncedCount = queue.filter((q) => q.status === 'synced').length;
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -69,18 +113,30 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
             {t.dataSync} (Cloud SQL ⇄ Firestore)
           </h1>
           <p className="text-xs text-neutral-400">
-            Event outbox synchronization engine maintaining real-time Firestore dashboard projections.
+            Event outbox synchronization engine maintaining real-time dashboard projections.
           </p>
         </div>
 
-        <button
-          onClick={handleTriggerSync}
-          disabled={loading}
-          className="flex items-center gap-2 bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold px-4 py-2 rounded-xl text-xs shadow-md shadow-[#D4AF37]/20 transition-all cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          <span>{loading ? 'Synchronizing...' : 'Trigger Immediate Sync'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {syncedCount > 0 && (
+            <button
+              onClick={handleClearSynced}
+              disabled={clearing}
+              className="flex items-center gap-1.5 bg-[#223625] hover:bg-[#2C4530] border border-[#335338] text-neutral-200 font-semibold px-3.5 py-2 rounded-xl text-xs transition-all cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+              <span>{clearing ? 'Clearing...' : `Clear Synced (${syncedCount})`}</span>
+            </button>
+          )}
+          <button
+            onClick={handleTriggerSync}
+            disabled={loading}
+            className="flex items-center gap-2 bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold px-4 py-2 rounded-xl text-xs shadow-md shadow-[#D4AF37]/20 transition-all cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <span>{loading ? 'Synchronizing...' : 'Trigger Immediate Sync'}</span>
+          </button>
+        </div>
       </div>
 
       {successMsg && (
@@ -105,10 +161,10 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
           </span>
           <div className="text-xl font-bold text-emerald-400 flex items-center gap-2">
             <CheckCircle2 className="w-5 h-5" />
-            Active & Reconciled
+            {(status?.pendingItems || 0) > 0 ? 'Pending Queue Items' : 'Active & Reconciled'}
           </div>
           <span className="text-[11px] text-neutral-400 mt-1 block">
-            PostgreSQL Write-Ahead Outbox
+            Persistent Write-Ahead Outbox
           </span>
         </div>
 
@@ -120,7 +176,7 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
             {status?.lastSyncTimestamp ? new Date(status.lastSyncTimestamp).toLocaleString() : 'Just now'}
           </div>
           <span className="text-[11px] text-neutral-400 mt-1 block">
-            Firestore WebSocket Broadcast
+            Real-Time Event Projection
           </span>
         </div>
 
@@ -132,7 +188,7 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
             {status ? status.pendingItems : 0}
           </div>
           <span className="text-[11px] text-neutral-400 mt-1 block">
-            0 Conflicts Detected
+            {syncedCount} reconciled in log
           </span>
         </div>
       </div>
@@ -159,18 +215,19 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
                 <th className="py-2.5 px-4">Operation</th>
                 <th className="py-2.5 px-4">Status</th>
                 <th className="py-2.5 px-4">Timestamp</th>
+                <th className="py-2.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#243526]">
               {isFetching && queue.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-neutral-400">
+                  <td colSpan={7} className="py-10 text-center text-neutral-400">
                     Loading synchronization outbox queue...
                   </td>
                 </tr>
               ) : queue.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-neutral-400">
+                  <td colSpan={7} className="py-10 text-center text-neutral-400">
                     Outbox queue is empty. All changes are reconciled.
                   </td>
                 </tr>
@@ -182,12 +239,39 @@ export const SyncEngineView: React.FC<SyncEngineViewProps> = ({ currentLang }) =
                     <td className="py-2.5 px-4 text-neutral-400">{item.website_id}</td>
                     <td className="py-2.5 px-4 text-cyan-300 font-bold">{item.operation}</td>
                     <td className="py-2.5 px-4">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 uppercase">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          item.status === 'synced'
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : item.status === 'failed'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
                         {item.status}
                       </span>
                     </td>
                     <td className="py-2.5 px-4 text-neutral-400">
                       {new Date(item.lastAttempt).toLocaleTimeString()}
+                    </td>
+                    <td className="py-2.5 px-4 text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          onClick={() => handleRetryItem(item.id)}
+                          disabled={retryingId === item.id}
+                          className="p-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] cursor-pointer disabled:opacity-50"
+                          title="Retry / Re-sync Item"
+                        >
+                          <RotateCw className={`w-3.5 h-3.5 ${retryingId === item.id ? 'animate-spin' : ''}`} />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteItem(item.id)}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                          title="Delete Outbox Entry"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

@@ -27,6 +27,11 @@ interface SubmissionsViewProps {
   websites: Website[];
   selectedWebsiteId: string;
   onUpdateStatus: (id: string, status: string, notes?: string) => Promise<void>;
+  onUpdateSubmission?: (
+    id: string,
+    data: Partial<Pick<FormSubmission, 'notes' | 'status' | 'customerName' | 'customerEmail' | 'customerPhone'>>
+  ) => Promise<void>;
+  onBulkUpdateSubmissions?: (ids: string[], status: string) => Promise<void>;
   onDeleteSubmission: (id: string) => Promise<void>;
   onCreateSubmission: (data: any) => Promise<void>;
 }
@@ -37,6 +42,8 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
   websites,
   selectedWebsiteId,
   onUpdateStatus,
+  onUpdateSubmission,
+  onBulkUpdateSubmissions,
   onDeleteSubmission,
   onCreateSubmission,
 }) => {
@@ -45,6 +52,10 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
   const [inspectSubmission, setInspectSubmission] = useState<FormSubmission | null>(null);
+  const [editNotes, setEditNotes] = useState<string>('');
+  const [isSavingNotes, setIsSavingNotes] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isBulkUpdating, setIsBulkUpdating] = useState(false);
   const [pendingDeleteSub, setPendingDeleteSub] = useState<FormSubmission | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
 
@@ -80,44 +91,6 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
       JSON.stringify(sub.data).toLowerCase().includes(q);
     return matchSite && matchStatus && matchSearch;
   });
-
-  const exportToJson = () => {
-    const blob = new Blob([JSON.stringify(filtered, null, 2)], { type: 'application/json;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', url);
-    downloadAnchor.setAttribute('download', `zaitoon_submissions_export_${Date.now()}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  const escapeCsvCell = (val: string) => `"${String(val).replace(/"/g, '""')}"`;
-
-  const exportToCsv = () => {
-    const headers = ['ID', 'Website ID', 'Form Name', 'Customer Name', 'Email', 'Phone', 'Status', 'Date'];
-    const rows = filtered.map((s) => [
-      escapeCsvCell(s.id),
-      escapeCsvCell(s.website_id),
-      escapeCsvCell(s.formName),
-      escapeCsvCell(s.customerName || ''),
-      escapeCsvCell(s.customerEmail || ''),
-      escapeCsvCell(s.customerPhone || ''),
-      escapeCsvCell(s.status),
-      escapeCsvCell(s.submittedAt),
-    ]);
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', url);
-    downloadAnchor.setAttribute('download', `zaitoon_submissions_${Date.now()}.csv`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-    URL.revokeObjectURL(url);
-  };
 
   const handleCreateTestSubmission = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -170,20 +143,20 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          <button
-            onClick={exportToCsv}
+          <a
+            href={`/api/v1/submissions/export?format=csv${siteFilter !== 'all' ? `&website_id=${encodeURIComponent(siteFilter)}` : ''}${statusFilter !== 'all' ? `&status=${encodeURIComponent(statusFilter)}` : ''}`}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#223625] hover:bg-[#2B4530] border border-[#335338] text-neutral-200 text-xs font-semibold transition-all cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
             <span>CSV</span>
-          </button>
-          <button
-            onClick={exportToJson}
+          </a>
+          <a
+            href={`/api/v1/submissions/export?format=json${siteFilter !== 'all' ? `&website_id=${encodeURIComponent(siteFilter)}` : ''}${statusFilter !== 'all' ? `&status=${encodeURIComponent(statusFilter)}` : ''}`}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#223625] hover:bg-[#2B4530] border border-[#335338] text-neutral-200 text-xs font-semibold transition-all cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-cyan-400" />
             <span>JSON</span>
-          </button>
+          </a>
           <button
             onClick={() => setIsNewModalOpen(true)}
             className="flex items-center gap-2 bg-gradient-to-r from-[#D4AF37] to-[#B8972E] hover:from-[#E5C158] hover:to-[#C5A059] text-neutral-950 font-bold px-3.5 py-2 rounded-xl text-xs shadow-md shadow-[#D4AF37]/20 transition-all cursor-pointer"
@@ -239,12 +212,85 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
         </div>
       </div>
 
+      {/* Bulk Action Toolbar */}
+      {selectedIds.length > 0 && onBulkUpdateSubmissions && (
+        <div className="bg-[#1E2E21] border border-[#D4AF37]/50 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="font-semibold text-white">
+            {selectedIds.length} submission(s) selected
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              disabled={isBulkUpdating}
+              onClick={async () => {
+                setIsBulkUpdating(true);
+                try {
+                  await onBulkUpdateSubmissions(selectedIds, 'approved');
+                  setSelectedIds([]);
+                } finally {
+                  setIsBulkUpdating(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Bulk Approve
+            </button>
+            <button
+              disabled={isBulkUpdating}
+              onClick={async () => {
+                setIsBulkUpdating(true);
+                try {
+                  await onBulkUpdateSubmissions(selectedIds, 'in_review');
+                  setSelectedIds([]);
+                } finally {
+                  setIsBulkUpdating(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Mark In Review
+            </button>
+            <button
+              disabled={isBulkUpdating}
+              onClick={async () => {
+                setIsBulkUpdating(true);
+                try {
+                  await onBulkUpdateSubmissions(selectedIds, 'rejected');
+                  setSelectedIds([]);
+                } finally {
+                  setIsBulkUpdating(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Bulk Reject
+            </button>
+            <button
+              onClick={() => setSelectedIds([])}
+              className="px-2 py-1 text-neutral-400 hover:text-white cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Submissions Table */}
       <div className="bg-[#18261A] border border-[#2A3E2D] rounded-2xl overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-[#142016] text-[#A0B0A2] uppercase tracking-wider font-semibold border-b border-[#2A3E2D] text-[10px]">
               <tr>
+                <th className="py-3 px-4 w-8">
+                  <input
+                    type="checkbox"
+                    checked={filtered.length > 0 && selectedIds.length === filtered.length}
+                    onChange={(e) =>
+                      setSelectedIds(e.target.checked ? filtered.map((s) => s.id) : [])
+                    }
+                    className="accent-[#D4AF37] cursor-pointer"
+                    aria-label="Select all submissions"
+                  />
+                </th>
                 <th className="py-3 px-4">Customer / Applicant</th>
                 <th className="py-3 px-4">Origin Website</th>
                 <th className="py-3 px-4">Form Purpose</th>
@@ -256,15 +302,31 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
             <tbody className="divide-y divide-[#243526]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-neutral-400">
+                  <td colSpan={7} className="py-8 text-center text-neutral-400">
                     No submissions found matching the criteria.
                   </td>
                 </tr>
               ) : (
                 filtered.map((sub) => {
                   const site = websites.find((w) => w.id === sub.website_id);
+                  const isChecked = selectedIds.includes(sub.id);
                   return (
                     <tr key={sub.id} className="hover:bg-[#1E2E21]/60 transition-colors">
+                      <td className="py-3.5 px-4">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) =>
+                            setSelectedIds((prev) =>
+                              e.target.checked
+                                ? [...prev, sub.id]
+                                : prev.filter((id) => id !== sub.id)
+                            )
+                          }
+                          className="accent-[#D4AF37] cursor-pointer"
+                          aria-label={`Select submission ${sub.id}`}
+                        />
+                      </td>
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-white">
                           {sub.customerName || 'Anonymous Customer'}
@@ -324,8 +386,11 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => setInspectSubmission(sub)}
-                            className="p-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] transition-colors"
+                            onClick={() => {
+                              setEditNotes(sub.notes || '');
+                              setInspectSubmission(sub);
+                            }}
+                            className="p-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] transition-colors cursor-pointer"
                             title="Inspect Payload"
                           >
                             <Eye className="w-3.5 h-3.5" />
@@ -405,6 +470,39 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
                 {JSON.stringify(inspectSubmission.data, null, 2)}
               </pre>
             </div>
+
+            {/* Reviewer Notes Editor */}
+            {onUpdateSubmission && (
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold text-neutral-300 block">
+                  Internal Reviewer Notes
+                </span>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <textarea
+                    rows={2}
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    placeholder="Add review notes, follow-up details, or approval remarks..."
+                    className="flex-1 bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                  />
+                  <button
+                    disabled={isSavingNotes}
+                    onClick={async () => {
+                      setIsSavingNotes(true);
+                      try {
+                        await onUpdateSubmission(inspectSubmission.id, { notes: editNotes });
+                        setInspectSubmission({ ...inspectSubmission, notes: editNotes });
+                      } finally {
+                        setIsSavingNotes(false);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold text-xs cursor-pointer disabled:opacity-50 self-end sm:self-stretch"
+                  >
+                    {isSavingNotes ? 'Saving...' : 'Save Notes'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Audit Trail */}
             <div className="space-y-1.5">

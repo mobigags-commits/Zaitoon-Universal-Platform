@@ -31,6 +31,8 @@ interface WebsitesViewProps {
   onRegenerateKey: (id: string) => Promise<void>;
   onDeleteWebsite: (id: string) => Promise<void>;
   onSelectWebsiteForSnippet: (websiteId: string) => void;
+  onPingWebsite?: (id: string) => Promise<void>;
+  onTestWebhook?: (id: string) => Promise<{ success: boolean; message?: string; error?: string }>;
 }
 
 export const WebsitesView: React.FC<WebsitesViewProps> = ({
@@ -41,6 +43,8 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
   onRegenerateKey,
   onDeleteWebsite,
   onSelectWebsiteForSnippet,
+  onPingWebsite,
+  onTestWebhook,
 }) => {
   const t = translations[currentLang];
   const [search, setSearch] = useState('');
@@ -52,6 +56,9 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
   const [pendingDeleteSite, setPendingDeleteSite] = useState<Website | null>(null);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [pingingId, setPingingId] = useState<string | null>(null);
+  const [isTestingWebhook, setIsTestingWebhook] = useState(false);
+  const [webhookResult, setWebhookResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const categories: Array<{ id: string; label: string }> = [
     { id: 'all', label: 'All Categories' },
@@ -279,13 +286,32 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   className="flex items-center gap-1.5 text-neutral-300 hover:text-white px-2.5 py-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[11px] font-semibold transition-colors cursor-pointer"
                 >
                   <Code2 className="w-3.5 h-3.5 text-[#D4AF37]" />
-                  <span>Integration SDK</span>
+                  <span>SDK</span>
                 </button>
 
                 <div className="flex items-center gap-1">
+                  {onPingWebsite && (
+                    <button
+                      disabled={pingingId === site.id}
+                      onClick={async () => {
+                        setPingingId(site.id);
+                        try {
+                          await onPingWebsite(site.id);
+                        } finally {
+                          setPingingId(null);
+                        }
+                      }}
+                      className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#1F3123] hover:bg-[#2C4530] text-emerald-300 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                      title="Ping This Website Now"
+                    >
+                      <Activity className={`w-3 h-3 ${pingingId === site.id ? 'animate-spin text-[#D4AF37]' : ''}`} />
+                      <span>Ping</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       setSettingsError(null);
+                      setWebhookResult(null);
                       setInspectWebsite(site);
                     }}
                     className="px-2.5 py-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] text-[11px] font-semibold transition-colors cursor-pointer"
@@ -386,23 +412,123 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
 
               <div>
                 <label className="block text-neutral-300 font-semibold mb-1">
-                  Custom Domain
+                  Description
                 </label>
-                <input
-                  type="text"
-                  value={inspectWebsite.domain || ''}
+                <textarea
+                  rows={2}
+                  value={inspectWebsite.description || ''}
                   onChange={(e) =>
-                    setInspectWebsite({ ...inspectWebsite, domain: e.target.value })
+                    setInspectWebsite({ ...inspectWebsite, description: e.target.value })
                   }
-                  placeholder="e.g. quran.zaitoon.org"
                   className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white focus:outline-none"
                 />
               </div>
 
-              <div>
-                <label className="block text-neutral-300 font-semibold mb-1">
-                  Webhook URL (For Real-Time Events)
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">
+                    Custom Domain
+                  </label>
+                  <input
+                    type="text"
+                    value={inspectWebsite.domain || ''}
+                    onChange={(e) =>
+                      setInspectWebsite({ ...inspectWebsite, domain: e.target.value })
+                    }
+                    placeholder="e.g. quran.zaitoon.org"
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">
+                    Website Admin Email
+                  </label>
+                  <input
+                    type="email"
+                    value={inspectWebsite.settings?.adminEmail || ''}
+                    onChange={(e) =>
+                      setInspectWebsite({
+                        ...inspectWebsite,
+                        settings: {
+                          ...inspectWebsite.settings,
+                          adminEmail: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="admin@example.com"
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="flex items-center gap-2 bg-[#121C14] border border-[#243526] p-2.5 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={inspectWebsite.settings?.allowPublicSubmissions !== false}
+                    onChange={(e) =>
+                      setInspectWebsite({
+                        ...inspectWebsite,
+                        settings: {
+                          ...inspectWebsite.settings,
+                          allowPublicSubmissions: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#D4AF37]"
+                  />
+                  <span className="text-neutral-200">Allow Public Submissions</span>
                 </label>
+                <label className="flex items-center gap-2 bg-[#121C14] border border-[#243526] p-2.5 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={inspectWebsite.settings?.requireApproval !== false}
+                    onChange={(e) =>
+                      setInspectWebsite({
+                        ...inspectWebsite,
+                        settings: {
+                          ...inspectWebsite.settings,
+                          requireApproval: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#D4AF37]"
+                  />
+                  <span className="text-neutral-200">Require Manual Approval</span>
+                </label>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-neutral-300 font-semibold">
+                    Webhook URL (For Real-Time Events)
+                  </label>
+                  {onTestWebhook && inspectWebsite.webhookUrl && (
+                    <button
+                      type="button"
+                      disabled={isTestingWebhook}
+                      onClick={async () => {
+                        setIsTestingWebhook(true);
+                        setWebhookResult(null);
+                        try {
+                          await onUpdateWebsite(inspectWebsite.id, { webhookUrl: inspectWebsite.webhookUrl });
+                          const res = await onTestWebhook(inspectWebsite.id);
+                          setWebhookResult({
+                            ok: res.success,
+                            msg: res.success ? res.message || 'Webhook test succeeded.' : res.error || 'Webhook failed.',
+                          });
+                        } catch (err: any) {
+                          setWebhookResult({ ok: false, msg: err?.message || 'Webhook test failed.' });
+                        } finally {
+                          setIsTestingWebhook(false);
+                        }
+                      }}
+                      className="text-[11px] font-semibold text-[#D4AF37] hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      {isTestingWebhook ? 'Testing...' : 'Save & Test Webhook'}
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={inspectWebsite.webhookUrl || ''}
@@ -412,6 +538,11 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   placeholder="https://.../api/webhook"
                   className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white focus:outline-none"
                 />
+                {webhookResult && (
+                  <p className={`mt-1.5 text-[11px] ${webhookResult.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
+                    {webhookResult.msg}
+                  </p>
+                )}
               </div>
             </div>
 

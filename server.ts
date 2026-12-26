@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { apiRouter } from './server/routes/api.js';
 import { getDatabase } from './server/db.js';
+import { startBackupScheduler } from './server/backupManager.js';
 
 dotenv.config();
 
@@ -22,11 +23,12 @@ async function startServer() {
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Zaitoon-Website-Id'],
   }));
-  app.use(express.json({ limit: '15mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+  app.use(express.json({ limit: '25mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
-  // Initialize DB
+  // Initialize DB & start automated backup scheduler
   getDatabase();
+  startBackupScheduler();
 
   // Core API v1 routes
   app.use('/api/v1', apiRouter);

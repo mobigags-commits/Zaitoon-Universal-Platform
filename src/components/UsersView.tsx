@@ -5,6 +5,7 @@ import {
   ShieldCheck,
   Globe,
   AlertCircle,
+  Trash2,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
 import { User, Website } from '../types.js';
@@ -15,6 +16,7 @@ interface UsersViewProps {
   websites: Website[];
   onCreateUser: (user: Partial<User>) => Promise<void>;
   onUpdateUser: (id: string, user: Partial<User>) => Promise<void>;
+  onDeleteUser: (id: string) => Promise<void>;
 }
 
 export const UsersView: React.FC<UsersViewProps> = ({
@@ -23,6 +25,7 @@ export const UsersView: React.FC<UsersViewProps> = ({
   websites,
   onCreateUser,
   onUpdateUser,
+  onDeleteUser,
 }) => {
   const t = translations[currentLang];
   const [isInviteOpen, setIsInviteOpen] = useState(false);
@@ -34,6 +37,7 @@ export const UsersView: React.FC<UsersViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingDeleteUser, setPendingDeleteUser] = useState<User | null>(null);
 
   useEffect(() => {
     if ((!assignedWebsite || assignedWebsite === '*') && websites.length > 0) {
@@ -77,6 +81,18 @@ export const UsersView: React.FC<UsersViewProps> = ({
       await onUpdateUser(user.id, { status: nextStatus });
     } catch (err: any) {
       setActionError(err.message || 'Failed to update user status');
+    } finally {
+      setUpdatingUserId(null);
+    }
+  };
+
+  const handleToggleMfa = async (user: User) => {
+    setActionError(null);
+    setUpdatingUserId(user.id);
+    try {
+      await onUpdateUser(user.id, { mfaEnabled: !user.mfaEnabled });
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to toggle MFA');
     } finally {
       setUpdatingUserId(null);
     }
@@ -196,22 +212,26 @@ export const UsersView: React.FC<UsersViewProps> = ({
                     </td>
 
                     <td className="py-3.5 px-4">
-                      <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleMfa(u)}
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded cursor-pointer disabled:opacity-50 ${
                           u.mfaEnabled
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                            : 'bg-neutral-800 text-neutral-400'
+                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
+                            : 'bg-neutral-800 text-neutral-400 hover:text-white border border-neutral-700'
                         }`}
+                        title="Toggle MFA Enforcement"
                       >
-                        {u.mfaEnabled ? 'MFA Enforced' : 'Password Only'}
-                      </span>
+                        {u.mfaEnabled ? 'MFA Enforced' : 'Enable MFA'}
+                      </button>
                     </td>
 
                     <td className="py-3.5 px-4 text-neutral-400 font-mono text-[11px]">
                       {u.lastLogin}
                     </td>
 
-                    <td className="py-3.5 px-4 text-right">
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-2">
                         <span
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
@@ -229,6 +249,15 @@ export const UsersView: React.FC<UsersViewProps> = ({
                           className="px-2 py-1 rounded bg-[#223625] hover:bg-[#2C4530] text-neutral-200 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
                         >
                           {isBusy ? '...' : u.status === 'active' ? 'Suspend' : 'Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setPendingDeleteUser(u)}
+                          className="p-1 rounded text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
+                          title="Delete User"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>
@@ -332,6 +361,41 @@ export const UsersView: React.FC<UsersViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete User Confirmation Modal */}
+      {pendingDeleteUser && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#18261A] border border-rose-500/40 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
+            <h3 className="text-base font-bold text-rose-300">Remove User Account?</h3>
+            <p className="text-neutral-300">
+              Remove <strong className="text-white">{pendingDeleteUser.fullName}</strong> ({pendingDeleteUser.email}) from the central directory?
+            </p>
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                onClick={() => setPendingDeleteUser(null)}
+                className="px-4 py-2 text-neutral-400 hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  const id = pendingDeleteUser.id;
+                  setPendingDeleteUser(null);
+                  setActionError(null);
+                  try {
+                    await onDeleteUser(id);
+                  } catch (err: any) {
+                    setActionError(err.message || 'Failed to delete user.');
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+              >
+                Delete User
+              </button>
+            </div>
           </div>
         </div>
       )}

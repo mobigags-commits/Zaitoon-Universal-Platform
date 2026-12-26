@@ -1,11 +1,23 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, '../data');
-const DB_FILE = path.join(DATA_DIR, 'zaitoon_central_db.json');
+export const DATA_DIR = path.resolve(__dirname, '../data');
+export const DB_FILE = path.join(DATA_DIR, 'zaitoon_central_db.json');
+export const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
+
+export interface WebsiteSeoConfig {
+  metaTitle?: string;
+  metaDescription?: string;
+  keywords?: string[];
+  adsenseClientId?: string;
+  robotsAllow?: boolean;
+  canonicalUrl?: string;
+  updatedAt?: string;
+}
 
 export interface WebsiteRecord {
   id: string; // e.g., site_quran_academy
@@ -42,6 +54,7 @@ export interface WebsiteRecord {
     totalOrders: number;
     revenue: number;
   };
+  seo?: WebsiteSeoConfig;
   createdAt: string;
   updatedAt: string;
 }
@@ -121,14 +134,53 @@ export interface SyncOutboxRecord {
 
 export interface BackupRecord {
   id: string;
-  backupType: 'automated_daily' | 'manual_snapshot' | 'pre_migration' | 'cloud_sql_export';
+  backupType: 'automated_daily' | 'manual_snapshot' | 'pre_migration' | 'pre_restore' | 'pre_delete' | 'imported' | 'cloud_sql_export';
   fileName: string;
   sizeBytes: number;
   status: 'completed' | 'verifying' | 'failed';
   checksum: string;
   storageLocation: string;
   verified: boolean;
+  storedOnDisk?: boolean;
+  note?: string;
+  createdBy?: string;
+  tableCounts?: {
+    websites: number;
+    users: number;
+    submissions: number;
+    orders: number;
+    auditLogs: number;
+    syncOutbox: number;
+  };
   createdAt: string;
+}
+
+export interface NotificationRecord {
+  id: string;
+  title: string;
+  message: string;
+  severity: 'info' | 'success' | 'warn' | 'error';
+  website_id?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface SystemSettings {
+  platformName: string;
+  ownerEmail: string;
+  defaultCurrency: string;
+  defaultLanguage: 'en' | 'ur' | 'ar';
+  retentionDays: number;
+  rateLimitPerMinute: number;
+  corsAllowedOrigins: string[];
+  maintenanceMode: boolean;
+  autoBackupEnabled: boolean;
+  backupIntervalHours: number;
+  backupRetentionCount: number;
+  lastAutoBackupAt?: string;
+  webhookRetries: number;
+  notificationsEnabled: boolean;
+  updatedAt: string;
 }
 
 export interface CentralDatabase {
@@ -141,6 +193,31 @@ export interface CentralDatabase {
   auditLogs: AuditLogRecord[];
   syncOutbox: SyncOutboxRecord[];
   backups: BackupRecord[];
+  notifications: NotificationRecord[];
+  systemSettings: SystemSettings;
+}
+
+export function getDefaultSystemSettings(now = new Date().toISOString()): SystemSettings {
+  return {
+    platformName: 'Zaitoon Universal Platform',
+    ownerEmail: 'mobigags@gmail.com',
+    defaultCurrency: 'PKR',
+    defaultLanguage: 'en',
+    retentionDays: 90,
+    rateLimitPerMinute: 600,
+    corsAllowedOrigins: ['*'],
+    maintenanceMode: false,
+    autoBackupEnabled: true,
+    backupIntervalHours: 24,
+    backupRetentionCount: 15,
+    webhookRetries: 3,
+    notificationsEnabled: true,
+    updatedAt: now,
+  };
+}
+
+export function generateSecureApiKey(): string {
+  return `ztn_live_${crypto.randomBytes(24).toString('hex')}`;
 }
 
 // In-memory cache synced with disk
@@ -160,14 +237,47 @@ export function getDatabase(): CentralDatabase {
       // Safely merge any newly registered default websites without overwriting existing records
       if (dbCache && Array.isArray(dbCache.websites)) {
         const now = new Date().toISOString();
-        const extraSites = getAdditionalRegisteredWebsites(now);
         let modified = false;
+
+        // Ensure new enterprise collections exist without erasing existing records
+        if (!Array.isArray(dbCache.users)) { dbCache.users = []; modified = true; }
+        if (!Array.isArray(dbCache.submissions)) { dbCache.submissions = []; modified = true; }
+        if (!Array.isArray(dbCache.orders)) { dbCache.orders = []; modified = true; }
+        if (!Array.isArray(dbCache.auditLogs)) { dbCache.auditLogs = []; modified = true; }
+        if (!Array.isArray(dbCache.syncOutbox)) { dbCache.syncOutbox = []; modified = true; }
+        if (!Array.isArray(dbCache.backups)) { dbCache.backups = []; modified = true; }
+        if (!Array.isArray(dbCache.notifications)) {
+          dbCache.notifications = [
+            {
+              id: `notif_init_${Date.now()}`,
+              title: 'Central Backend & Backup Engine Ready',
+              message: 'All platform modules are connected to atomic disk persistence with SHA-256 verified snapshots.',
+              severity: 'success',
+              read: false,
+              createdAt: now,
+            },
+          ];
+          modified = true;
+        }
+        if (!dbCache.systemSettings || typeof dbCache.systemSettings !== 'object') {
+          dbCache.systemSettings = getDefaultSystemSettings(now);
+          modified = true;
+        } else {
+          const defaults = getDefaultSystemSettings(now);
+          for (const key of Object.keys(defaults) as Array<keyof SystemSettings>) {
+            if (dbCache.systemSettings[key] === undefined) {
+              (dbCache.systemSettings as any)[key] = defaults[key];
+              modified = true;
+            }
+          }
+        }
+
+        const extraSites = getAdditionalRegisteredWebsites(now);
         for (const site of extraSites) {
           if (!dbCache.websites.some((w) => w.id === site.id || w.url === site.url)) {
             dbCache.websites.push(site);
-            dbCache.auditLogs = dbCache.auditLogs || [];
             dbCache.auditLogs.unshift({
-              id: `log_reg_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+              id: `log_reg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
               actorEmail: 'mobigags@gmail.com',
               actorRole: 'super_admin',
               action: 'WEBSITE_ADAPTER_PREPARED',
@@ -205,7 +315,7 @@ export function saveDatabase(data: CentralDatabase): void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
 
-  const tempFile = `${DB_FILE}.tmp.${Date.now()}`;
+  const tempFile = `${DB_FILE}.tmp.${Date.now()}.${crypto.randomBytes(3).toString('hex')}`;
   try {
     fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf-8');
     fs.renameSync(tempFile, DB_FILE);
@@ -214,13 +324,48 @@ export function saveDatabase(data: CentralDatabase): void {
     if (fs.existsSync(tempFile)) {
       try { fs.unlinkSync(tempFile); } catch (_) {}
     }
+    throw err;
   }
+}
+
+export function replaceDatabase(nextData: CentralDatabase): void {
+  saveDatabase(nextData);
+}
+
+export function getDatabaseFileSizeBytes(): number {
+  try {
+    if (fs.existsSync(DB_FILE)) {
+      return fs.statSync(DB_FILE).size;
+    }
+  } catch {
+    // fallback to serialized length
+  }
+  return Buffer.byteLength(JSON.stringify(getDatabase()), 'utf-8');
+}
+
+export function addNotification(notif: Omit<NotificationRecord, 'id' | 'read' | 'createdAt'>): NotificationRecord {
+  const db = getDatabase();
+  const record: NotificationRecord = {
+    id: `notif_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    read: false,
+    createdAt: new Date().toISOString(),
+    ...notif,
+  };
+  if (!Array.isArray(db.notifications)) db.notifications = [];
+  if (db.systemSettings?.notificationsEnabled !== false) {
+    db.notifications.unshift(record);
+    if (db.notifications.length > 200) {
+      db.notifications = db.notifications.slice(0, 200);
+    }
+    saveDatabase(db);
+  }
+  return record;
 }
 
 export function addAuditLog(log: Omit<AuditLogRecord, 'id' | 'timestamp'>): void {
   const db = getDatabase();
   const newLog: AuditLogRecord = {
-    id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    id: `log_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     timestamp: new Date().toISOString(),
     ...log,
   };
@@ -237,16 +382,17 @@ export function queueSyncOutbox(
   entityId: string,
   website_id: string,
   operation: SyncOutboxRecord['operation'],
-  payload: Record<string, any>
-): void {
+  payload: Record<string, any>,
+  initialStatus: SyncOutboxRecord['status'] = 'queued'
+): SyncOutboxRecord {
   const db = getDatabase();
   const item: SyncOutboxRecord = {
-    id: `sync_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+    id: `sync_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     entityType,
     entityId,
     website_id,
     operation,
-    status: 'synced', // instantly simulated to Firestore
+    status: initialStatus,
     retryCount: 0,
     lastAttempt: new Date().toISOString(),
     payload,
@@ -256,6 +402,7 @@ export function queueSyncOutbox(
     db.syncOutbox = db.syncOutbox.slice(0, 500);
   }
   saveDatabase(db);
+  return item;
 }
 
 export function getAdditionalRegisteredWebsites(now: string): WebsiteRecord[] {
@@ -975,5 +1122,16 @@ export function getInitialSeedData(): CentralDatabase {
     auditLogs,
     syncOutbox,
     backups,
+    notifications: [
+      {
+        id: 'notif_seed_01',
+        title: 'Zaitoon Universal Platform Initialized',
+        message: 'All platform modules, API endpoints, and automated backup engine are operational.',
+        severity: 'success',
+        read: false,
+        createdAt: now,
+      },
+    ],
+    systemSettings: getDefaultSystemSettings(now),
   };
 }

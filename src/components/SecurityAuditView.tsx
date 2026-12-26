@@ -6,6 +6,8 @@ import {
   AlertTriangle,
   Lock,
   RotateCw,
+  Download,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
 import { AuditLog } from '../types.js';
@@ -15,9 +17,21 @@ interface SecurityAuditViewProps {
   currentLang: Language;
 }
 
+interface SecurityStats {
+  totalEvents: number;
+  securityEvents: number;
+  warningEvents: number;
+  activeApiKeys: number;
+  rateLimitPerMinute: number;
+  mfaEnforcedUsers: number;
+  totalUsers: number;
+  verifiedBackupsOnDisk: number;
+}
+
 export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({ currentLang }) => {
   const t = translations[currentLang];
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [stats, setStats] = useState<SecurityStats | null>(null);
   const [severityFilter, setSeverityFilter] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
   const [loading, setLoading] = useState(true);
@@ -27,8 +41,12 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({ currentLan
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await api.getAuditLogs({ severity: severityFilter });
+      const [res, secStats] = await Promise.all([
+        api.getAuditLogs({ severity: severityFilter }),
+        api.getSecurityStats(),
+      ]);
       setLogs(res.logs);
+      setStats(secStats);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to load audit logs');
     } finally {
@@ -61,11 +79,11 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({ currentLan
             {t.auditLogs} & Cybersecurity Telemetry
           </h1>
           <p className="text-xs text-neutral-400">
-            Immutable, append-only security ledger tracking all administrative actions and API interactions.
+            Append-only security ledger tracking administrative actions, backups, and API interactions.
           </p>
         </div>
 
-        {/* Severity filter & refresh */}
+        {/* Severity filter, export & refresh */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 bg-[#18261A] border border-[#2A3E2D] p-1 rounded-xl text-xs">
             {['all', 'info', 'warn', 'security'].map((sev) => (
@@ -83,6 +101,22 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({ currentLan
             ))}
           </div>
 
+          <a
+            href="/api/v1/security/audit-logs/export?format=csv"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#223625] hover:bg-[#2C4530] border border-[#335338] text-neutral-200 text-xs font-semibold"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+            <span>CSV</span>
+          </a>
+
+          <a
+            href="/api/v1/security/audit-logs/export?format=json"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#223625] hover:bg-[#2C4530] border border-[#335338] text-neutral-200 text-xs font-semibold"
+          >
+            <Download className="w-3.5 h-3.5 text-cyan-400" />
+            <span>JSON</span>
+          </a>
+
           <button
             onClick={fetchLogs}
             disabled={loading}
@@ -94,26 +128,37 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({ currentLan
         </div>
       </div>
 
-      {/* Security Highlights Banner */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* Live Security Highlights Banner */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#18261A] border border-[#2A3E2D] p-4 rounded-xl space-y-1">
-          <span className="text-[10px] text-neutral-400 uppercase font-bold">PostgreSQL Tenant Isolation</span>
+          <span className="text-[10px] text-neutral-400 uppercase font-bold">Total / Security Events</span>
           <div className="text-emerald-400 font-bold text-sm flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4" /> 100% Isolated Across All Tenants
+            <ShieldCheck className="w-4 h-4" />
+            {stats ? `${stats.totalEvents} total / ${stats.securityEvents} security` : 'Loading...'}
           </div>
         </div>
 
         <div className="bg-[#18261A] border border-[#2A3E2D] p-4 rounded-xl space-y-1">
-          <span className="text-[10px] text-neutral-400 uppercase font-bold">API Rate Limiting</span>
+          <span className="text-[10px] text-neutral-400 uppercase font-bold">Live API Rate Limit</span>
           <div className="text-[#D4AF37] font-bold text-sm flex items-center gap-1.5">
-            <Lock className="w-4 h-4" /> 1,200 req/min per Website API Key
+            <Lock className="w-4 h-4" />
+            {stats ? `${stats.rateLimitPerMinute.toLocaleString()} req/min active` : 'Loading...'}
           </div>
         </div>
 
         <div className="bg-[#18261A] border border-[#2A3E2D] p-4 rounded-xl space-y-1">
-          <span className="text-[10px] text-neutral-400 uppercase font-bold">Secret Manager</span>
+          <span className="text-[10px] text-neutral-400 uppercase font-bold">MFA Coverage</span>
           <div className="text-cyan-400 font-bold text-sm flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4" /> Zero Client-Side Leaks
+            <ShieldCheck className="w-4 h-4" />
+            {stats ? `${stats.mfaEnforcedUsers} / ${stats.totalUsers} users enforced` : 'Loading...'}
+          </div>
+        </div>
+
+        <div className="bg-[#18261A] border border-[#2A3E2D] p-4 rounded-xl space-y-1">
+          <span className="text-[10px] text-neutral-400 uppercase font-bold">Verified Disk Backups</span>
+          <div className="text-white font-bold text-sm flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            {stats ? `${stats.verifiedBackupsOnDisk} snapshot(s) verified` : 'Loading...'}
           </div>
         </div>
       </div>

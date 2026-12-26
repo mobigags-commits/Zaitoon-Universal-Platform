@@ -7,6 +7,8 @@ import {
   AlertTriangle,
   RotateCw,
   Lock,
+  Download,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
 import { api } from '../api.js';
@@ -26,9 +28,11 @@ const TABLE_DESCRIPTIONS: Record<string, string> = {
   zaitoon_websites: 'Central registry of all connected/registered websites and future additions',
   zaitoon_submissions: 'Multi-tenant form records, leads, admissions, bookings',
   zaitoon_orders: 'Financial transactions, decor bookings, escrow milestones',
-  zaitoon_users: 'Firebase Auth & PostgreSQL centralized credentials & roles',
-  zaitoon_audit_logs: 'Tamper-evident cybersecurity audit ledger',
-  zaitoon_sync_outbox: 'PostgreSQL to Firestore outbox synchronization queue',
+  zaitoon_users: 'Centralized user accounts, roles, and MFA status',
+  zaitoon_audit_logs: 'Append-only security audit ledger',
+  zaitoon_sync_outbox: 'Write-ahead outbox synchronization queue',
+  zaitoon_backups: 'Real disk-backed SHA-256 verified backup snapshots & recovery history',
+  zaitoon_notifications: 'Real-time system alerts, backup notifications, and website health warnings',
 };
 
 export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
@@ -91,6 +95,30 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
     setActiveTab('sql');
   };
 
+  const downloadQueryResults = (format: 'json' | 'csv') => {
+    if (!queryResult?.rows?.length) return;
+    let content = '';
+    let mime = 'application/json';
+    if (format === 'json') {
+      content = JSON.stringify(queryResult.rows, null, 2);
+    } else {
+      mime = 'text/csv;charset=utf-8';
+      const esc = (v: any) => `"${String(typeof v === 'object' ? JSON.stringify(v) : v ?? '').replace(/"/g, '""')}"`;
+      const header = queryResult.columns.map(esc).join(',');
+      const lines = queryResult.rows.map((row: any) => queryResult.columns.map((c: string) => esc(row[c])).join(','));
+      content = [header, ...lines].join('\n');
+    }
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zaitoon_query_result_${Date.now()}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const tables = schemaInfo?.tables || [];
 
   return (
@@ -107,32 +135,48 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
           </p>
         </div>
 
-        {/* Tab switcher */}
-        <div className="flex items-center bg-[#18261A] border border-[#2A3E2D] p-1 rounded-xl text-xs">
-          <button
-            onClick={() => setActiveTab('tables')}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
-              activeTab === 'tables' ? 'bg-[#283E2D] text-white shadow' : 'text-neutral-400 hover:text-white'
-            }`}
+        {/* Export links & Tab switcher */}
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/api/v1/database/export?format=sql"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#223625] hover:bg-[#2C4530] border border-[#335338] text-emerald-300 text-xs font-semibold"
           >
-            Table Schemas
-          </button>
-          <button
-            onClick={() => setActiveTab('sql')}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
-              activeTab === 'sql' ? 'bg-[#283E2D] text-[#D4AF37] shadow' : 'text-neutral-400 hover:text-white'
-            }`}
+            <Download className="w-3.5 h-3.5" />
+            <span>Export SQL</span>
+          </a>
+          <a
+            href="/api/v1/database/export?format=json"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#223625] hover:bg-[#2C4530] border border-[#335338] text-cyan-300 text-xs font-semibold"
           >
-            SQL Console
-          </button>
-          <button
-            onClick={() => setActiveTab('rls')}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
-              activeTab === 'rls' ? 'bg-[#283E2D] text-emerald-400 shadow' : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            RLS Tenant Security
-          </button>
+            <Download className="w-3.5 h-3.5" />
+            <span>Export JSON</span>
+          </a>
+          <div className="flex items-center bg-[#18261A] border border-[#2A3E2D] p-1 rounded-xl text-xs">
+            <button
+              onClick={() => setActiveTab('tables')}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                activeTab === 'tables' ? 'bg-[#283E2D] text-white shadow' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              Table Schemas
+            </button>
+            <button
+              onClick={() => setActiveTab('sql')}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                activeTab === 'sql' ? 'bg-[#283E2D] text-[#D4AF37] shadow' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              SQL Console
+            </button>
+            <button
+              onClick={() => setActiveTab('rls')}
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                activeTab === 'rls' ? 'bg-[#283E2D] text-emerald-400 shadow' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              RLS Tenant Security
+            </button>
+          </div>
         </div>
       </div>
 
@@ -257,9 +301,25 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({ currentLang }) => {
           {/* Query Results */}
           {queryResult && (
             <div className="bg-[#18261A] border border-[#2A3E2D] rounded-2xl overflow-hidden shadow-sm">
-              <div className="px-4 py-2 bg-[#142016] border-b border-[#243526] text-xs text-neutral-400 flex items-center justify-between">
+              <div className="px-4 py-2 bg-[#142016] border-b border-[#243526] text-xs text-neutral-400 flex flex-wrap items-center justify-between gap-2">
                 <span>Result: {queryResult.rowCount} rows returned</span>
-                <span className="text-emerald-400 font-mono text-[11px]">Execution time: ~12ms</span>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => downloadQueryResults('csv')}
+                    className="flex items-center gap-1 text-[11px] text-emerald-300 hover:underline cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3 h-3" /> CSV
+                  </button>
+                  <button
+                    onClick={() => downloadQueryResults('json')}
+                    className="flex items-center gap-1 text-[11px] text-cyan-300 hover:underline cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" /> JSON
+                  </button>
+                  <span className="text-emerald-400 font-mono text-[11px]">
+                    Execution time: {queryResult.executionMs ?? 1}ms
+                  </span>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">

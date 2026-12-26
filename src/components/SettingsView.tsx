@@ -1,23 +1,63 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Server,
   Cloud,
   Database,
   Lock,
   Layers,
-  Key,
   ShieldCheck,
+  Save,
   CheckCircle2,
-  ExternalLink,
+  AlertCircle,
+  Sliders,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
+import { SystemSettings } from '../types.js';
+import { api } from '../api.js';
 
 interface SettingsViewProps {
   currentLang: Language;
+  onSettingsSaved?: (settings: SystemSettings) => void;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang, onSettingsSaved }) => {
   const t = translations[currentLang];
+  const [settings, setSettings] = useState<SystemSettings | null>(null);
+  const [storageBytes, setStorageBytes] = useState<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLoading(true);
+    api
+      .getSettings()
+      .then((res) => {
+        setSettings(res.settings);
+        setStorageBytes(res.storage?.databaseBytes || 0);
+      })
+      .catch((err: any) => setErrorMsg(err.message || 'Failed to load settings.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    setSaving(true);
+    setStatusMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await api.updateSettings(settings);
+      setSettings(res.settings);
+      setStatusMsg('Platform settings saved and persisted to central database.');
+      if (onSettingsSaved) onSettingsSaved(res.settings);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to save system settings.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -25,118 +65,266 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang }) => {
       <div>
         <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
           <Server className="w-6 h-6 text-emerald-400" />
-          {t.systemSettings} & Google Cloud Topology
+          {t.systemSettings} & Platform Controls
         </h1>
         <p className="text-xs text-neutral-400">
-          Enterprise hybrid architecture connecting Google Cloud Run, Cloud SQL, Cloud Firestore, and Vercel.
+          Persistent global configuration, rate limits, retention policies, maintenance mode, and cloud topology.
         </p>
+      </div>
+
+      {statusMsg && (
+        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{statusMsg}</span>
+        </div>
+      )}
+      {errorMsg && (
+        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {/* Persistent Settings Form */}
+      <div className="bg-[#18261A] border border-[#2A3E2D] p-6 rounded-2xl space-y-4 text-xs">
+        <div className="flex items-center justify-between border-b border-[#263A29] pb-3">
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <Sliders className="w-4 h-4 text-[#D4AF37]" />
+            Global Platform Configuration
+          </h2>
+          <span className="text-[11px] font-mono text-neutral-400">
+            DB File: {(storageBytes / 1024).toFixed(1)} KB
+          </span>
+        </div>
+
+        {loading || !settings ? (
+          <div className="py-6 text-center text-neutral-400">Loading platform configuration...</div>
+        ) : (
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Platform Name</label>
+                <input
+                  type="text"
+                  value={settings.platformName}
+                  onChange={(e) => setSettings({ ...settings, platformName: e.target.value })}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Owner / Super Admin Email</label>
+                <input
+                  type="email"
+                  required
+                  value={settings.ownerEmail}
+                  onChange={(e) => setSettings({ ...settings, ownerEmail: e.target.value })}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Default Currency</label>
+                <select
+                  value={settings.defaultCurrency}
+                  onChange={(e) => setSettings({ ...settings, defaultCurrency: e.target.value })}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                >
+                  <option value="PKR">PKR (Pakistani Rupee)</option>
+                  <option value="USD">USD (US Dollar)</option>
+                  <option value="GBP">GBP (British Pound)</option>
+                  <option value="AED">AED (UAE Dirham)</option>
+                  <option value="SAR">SAR (Saudi Riyal)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Default Language</label>
+                <select
+                  value={settings.defaultLanguage}
+                  onChange={(e) => setSettings({ ...settings, defaultLanguage: e.target.value as any })}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                >
+                  <option value="en">English (LTR)</option>
+                  <option value="ur">Urdu (RTL)</option>
+                  <option value="ar">Arabic (RTL)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">API Rate Limit (req/min)</label>
+                <input
+                  type="number"
+                  min={60}
+                  max={10000}
+                  value={settings.rateLimitPerMinute}
+                  onChange={(e) => setSettings({ ...settings, rateLimitPerMinute: Number(e.target.value) })}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Audit Retention (days)</label>
+                <input
+                  type="number"
+                  min={7}
+                  max={3650}
+                  value={settings.retentionDays}
+                  onChange={(e) => setSettings({ ...settings, retentionDays: Number(e.target.value) })}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Webhook Retries</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  value={settings.webhookRetries}
+                  onChange={(e) => setSettings({ ...settings, webhookRetries: Number(e.target.value) })}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Auto-Backup Interval (hours)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={168}
+                  value={settings.backupIntervalHours}
+                  onChange={(e) => setSettings({ ...settings, backupIntervalHours: Number(e.target.value) })}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Keep Automated Backups</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={settings.backupRetentionCount}
+                  onChange={(e) => setSettings({ ...settings, backupRetentionCount: Number(e.target.value) })}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-6 pt-2">
+              <label className="flex items-center gap-2 text-neutral-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.autoBackupEnabled}
+                  onChange={(e) => setSettings({ ...settings, autoBackupEnabled: e.target.checked })}
+                  className="accent-[#D4AF37]"
+                />
+                <span>Automated Scheduled Backups</span>
+              </label>
+
+              <label className="flex items-center gap-2 text-neutral-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.notificationsEnabled}
+                  onChange={(e) => setSettings({ ...settings, notificationsEnabled: e.target.checked })}
+                  className="accent-[#D4AF37]"
+                />
+                <span>System Alerts & Notifications</span>
+              </label>
+
+              <label className="flex items-center gap-2 text-amber-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.maintenanceMode}
+                  onChange={(e) => setSettings({ ...settings, maintenanceMode: e.target.checked })}
+                  className="accent-amber-400"
+                />
+                <span>Maintenance Mode</span>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t border-[#263A29]">
+              <span className="text-[11px] text-neutral-400">
+                Last saved: {new Date(settings.updatedAt).toLocaleString()}
+              </span>
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-4 h-4" />
+                <span>{saving ? 'Saving...' : 'Save Settings'}</span>
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* Cloud Architecture Overview */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
-        {/* Google Cloud Run */}
         <div className="bg-[#18261A] border border-[#2A3E2D] p-5 rounded-2xl space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-bold text-white flex items-center gap-2">
               <Cloud className="w-4 h-4 text-cyan-400" />
-              Zaitoon Core API (Google Cloud Run)
+              Zaitoon Core API (REST v1)
             </span>
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
               OPERATIONAL
             </span>
           </div>
           <p className="text-neutral-300 leading-relaxed">
-            Stateless microservice auto-scaling across Asia-East1 region. Handles versioned REST API traffic from all registered Vercel and Cloud Run frontends.
+            Unified backend serving all registered websites with rate limiting, strict validation, webhook testing, and automated backups.
           </p>
-          <div className="p-3 bg-[#121C14] rounded-xl font-mono text-[11px] text-neutral-400 space-y-1">
-            <div>Region: <span className="text-white">asia-east1 (Taiwan)</span></div>
-            <div>Min Instances: <span className="text-white">1 (Zero-cold-start)</span></div>
-            <div>Max Instances: <span className="text-white">100 (Auto-scaling)</span></div>
-          </div>
         </div>
 
-        {/* Google Cloud SQL PostgreSQL */}
         <div className="bg-[#18261A] border border-[#2A3E2D] p-5 rounded-2xl space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-bold text-white flex items-center gap-2">
               <Database className="w-4 h-4 text-emerald-400" />
-              Zaitoon Central Database (Cloud SQL)
+              Atomic Persistence & Backup Storage
             </span>
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
-              CONNECTED
+              ACTIVE
             </span>
           </div>
           <p className="text-neutral-300 leading-relaxed">
-            Primary authoritative system of record. Enforces multi-tenant Row-Level Security, automated backups, and encryption at rest.
+            All writes use atomic temporary-file swap to prevent corruption, paired with SHA-256 verified disk archives in <code className="text-[#D4AF37]">/data/backups/</code>.
           </p>
-          <div className="p-3 bg-[#121C14] rounded-xl font-mono text-[11px] text-neutral-400 space-y-1">
-            <div>Engine: <span className="text-white">PostgreSQL 16.2</span></div>
-            <div>High Availability: <span className="text-white">Regional Failover</span></div>
-            <div>Connection Pool: <span className="text-white">pgBouncer Active</span></div>
-          </div>
         </div>
 
-        {/* Cloud Firestore Projections */}
         <div className="bg-[#18261A] border border-[#2A3E2D] p-5 rounded-2xl space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-bold text-white flex items-center gap-2">
               <Layers className="w-4 h-4 text-amber-400" />
-              Cloud Firestore Projections
+              Sync Event Outbox
             </span>
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
-              SYNCHRONIZED
+              ENABLED
             </span>
           </div>
           <p className="text-neutral-300 leading-relaxed">
-            Real-time NoSQL cache for live dashboard streaming and client notifications fed by the PostgreSQL outbox queue.
+            Every mutation queues an outbox event for retryable downstream synchronization and auditability.
           </p>
-          <div className="p-3 bg-[#121C14] rounded-xl font-mono text-[11px] text-neutral-400 space-y-1">
-            <div>Mode: <span className="text-white">Firestore Native</span></div>
-            <div>Real-Time Listeners: <span className="text-white">Active</span></div>
-          </div>
         </div>
 
-        {/* Firebase Authentication & Google Secret Manager */}
         <div className="bg-[#18261A] border border-[#2A3E2D] p-5 rounded-2xl space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-bold text-white flex items-center gap-2">
               <Lock className="w-4 h-4 text-rose-400" />
-              Security & Google Secret Manager
+              Security Safeguards
             </span>
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
-              SECURED
+              ENFORCED
             </span>
           </div>
           <p className="text-neutral-300 leading-relaxed">
-            Automated credential rotation and server-side secret injection. All private keys and database passwords reside strictly on the server.
-          </p>
-          <div className="p-3 bg-[#121C14] rounded-xl font-mono text-[11px] text-neutral-400 space-y-1">
-            <div>Auth: <span className="text-white">Firebase Auth (OAuth & Passwords)</span></div>
-            <div>Zero-Trust: <span className="text-white">Strict CORS & CSP Enforced</span></div>
-          </div>
-        </div>
-      </div>
-
-      {/* Deployment & Vercel Instructions */}
-      <div className="bg-[#18261A] border border-[#2A3E2D] p-6 rounded-2xl space-y-3 text-xs">
-        <h2 className="text-base font-bold text-white flex items-center gap-2">
-          <ShieldCheck className="w-5 h-5 text-[#D4AF37]" />
-          Production Deployment Architecture (Vercel + Cloud Run)
-        </h2>
-        <div className="space-y-2 text-neutral-300 leading-relaxed">
-          <p>
-            1. <strong>Existing Frontend Websites:</strong> Remain hosted on Vercel and Cloud Run with zero downtime. Connect to Zaitoon Core API using the Client Integration SDK.
-          </p>
-          <p>
-            2. <strong>Zaitoon Master Admin:</strong> Deployed as a dedicated high-security portal on Vercel or Cloud Run.
-          </p>
-          <p>
-            3. <strong>Zaitoon Core API:</strong> Running on Google Cloud Run with unified CORS headers allowing all verified domains.
+            Cryptographic API tokens, outbound URL validation, rate limiting, read-only SQL console guardrails, and pre-delete/pre-restore safety backups.
           </p>
         </div>
       </div>
 
-      {/* Vercel 404 DEPLOYMENT_NOT_FOUND Fix Guide */}
+      {/* Vercel 404 Quick Fix Guide */}
       <div className="bg-[#18261A] border border-amber-500/40 p-6 rounded-2xl space-y-4 text-xs">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -144,7 +332,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang }) => {
               404
             </span>
             <h2 className="text-base font-bold text-white">
-              Vercel 404 DEPLOYMENT_NOT_FOUND — حل اور تفصیلی رہنمائی (Quick Fix Guide)
+              Vercel 404 DEPLOYMENT_NOT_FOUND — حل اور تفصیلی رہنمائی
             </h2>
           </div>
           <span className="px-2.5 py-1 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 uppercase">
@@ -152,41 +340,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang }) => {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-4 rounded-xl bg-[#121C14] border border-[#243526] space-y-2">
-            <span className="font-bold text-[#D4AF37] block">یہ ایرر کیوں آتا ہے؟ (Root Cause)</span>
-            <p className="text-neutral-300 text-[11px] leading-relaxed">
-              Vercel کا ایرر <code className="text-amber-300 font-mono">404: DEPLOYMENT_NOT_FOUND</code> تب آتا ہے جب:
-            </p>
-            <ul className="list-disc list-inside text-neutral-400 space-y-1 text-[11px]">
-              <li>ورسل پر پروجیکٹ ابھی تک ڈپلائے نہیں ہوا یا نامکمل ہے۔</li>
-              <li>ورسل ڈومین کسی پرانی یا ڈیلیٹ شدہ ڈپلائمنٹ پر پوائنٹ کر رہی ہو۔</li>
-              <li>پروجیکٹ میں <code className="text-white">vercel.json</code> کی روٹنگ کنفگریشن نہ ہو۔</li>
-              <li>یو آر ایل میں ٹائپو یا غلط پاتھ لکھا گیا ہو۔</li>
-            </ul>
-          </div>
-
-          <div className="p-4 rounded-xl bg-[#121C14] border border-[#243526] space-y-2">
-            <span className="font-bold text-emerald-400 block">ہم نے کیا حل کیا؟ (Fix Applied)</span>
-            <p className="text-neutral-300 text-[11px] leading-relaxed">
-              ہم نے پروجیکٹ میں خودکار ورسل کنفگریشن فائلز شامل کر دی ہیں:
-            </p>
-            <ul className="list-disc list-inside text-neutral-400 space-y-1 text-[11px]">
-              <li><code className="text-emerald-300">vercel.json</code>: سنگل پیج ایپ (SPA) کی مکمل روٹنگ اور ریرائٹس شامل ہیں۔</li>
-              <li><code className="text-emerald-300">api/index.ts</code>: ورسل سرورلیس فنکشن ہینڈلر کنفیگر کر دیا گیا ہے۔</li>
-              <li>تمام 9 ویب سائٹس اور ماسٹر ایڈمن کی ہیلتھ اور پنگ کنکشنز 100% فعال ہیں۔</li>
-            </ul>
-          </div>
-        </div>
-
         <div className="p-3.5 bg-[#142016] border border-[#263A29] rounded-xl text-[11px] text-neutral-300 space-y-1.5">
-          <span className="font-bold text-white block">ورسل ڈیش بورڈ میں 1 منٹ میں ٹھیک کرنے کا طریقہ (1-Minute Fix):</span>
+          <span className="font-bold text-white block">ورسل ڈیش بورڈ میں 1 منٹ میں ٹھیک کرنے کا طریقہ:</span>
           <ol className="list-decimal list-inside space-y-1 text-neutral-400">
-            <li>اپنے <strong>Vercel Dashboard</strong> میں جائیں اور اپنے پروجیکٹ پر کلک کریں۔</li>
-            <li><strong>Deployments</strong> ٹیب کھولیں اور سب سے اوپر موجود <strong>Redeploy</strong> بٹن دبائیں۔</li>
-            <li>اگر کسٹم ڈومین پر 404 آ رہا ہے تو <strong>Settings → Domains</strong> میں جا کر ڈومین کو <strong>Production Branch (main)</strong> کے ساتھ لنک کریں۔</li>
+            <li>اپنے <strong>Vercel Dashboard</strong> میں جائیں اور اپنا پروجیکٹ کھولیں۔</li>
+            <li><strong>Deployments</strong> ٹیب میں جا کر <strong>Redeploy</strong> دبائیں۔</li>
+            <li><strong>Settings → Domains</strong> میں ڈومین کو <strong>main</strong> برانچ کے ساتھ لنک کریں۔</li>
           </ol>
         </div>
+      </div>
+
+      {/* Production note */}
+      <div className="bg-[#18261A] border border-[#2A3E2D] p-4 rounded-2xl text-xs text-neutral-400 flex items-center gap-2">
+        <ShieldCheck className="w-4 h-4 text-[#D4AF37] shrink-0" />
+        <span>Use the Backups tab anytime to download full JSON archives or PostgreSQL-compatible SQL dumps for offsite disaster recovery.</span>
       </div>
     </div>
   );

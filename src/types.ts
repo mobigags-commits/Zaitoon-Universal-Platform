@@ -45,8 +45,19 @@ export interface Website {
     totalOrders: number;
     revenue: number;
   };
+  seo?: WebsiteSeoConfig;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface WebsiteSeoConfig {
+  metaTitle?: string;
+  metaDescription?: string;
+  keywords?: string[];
+  adsenseClientId?: string;
+  robotsAllow?: boolean;
+  canonicalUrl?: string;
+  updatedAt?: string;
 }
 
 export interface User {
@@ -123,14 +134,64 @@ export interface SyncOutbox {
 
 export interface Backup {
   id: string;
-  backupType: 'automated_daily' | 'manual_snapshot' | 'pre_migration' | 'cloud_sql_export';
+  backupType: 'automated_daily' | 'manual_snapshot' | 'pre_migration' | 'pre_restore' | 'pre_delete' | 'imported' | 'cloud_sql_export';
   fileName: string;
   sizeBytes: number;
   status: 'completed' | 'verifying' | 'failed';
   checksum: string;
   storageLocation: string;
   verified: boolean;
+  storedOnDisk?: boolean;
+  note?: string;
+  createdBy?: string;
+  tableCounts?: {
+    websites: number;
+    users: number;
+    submissions: number;
+    orders: number;
+    auditLogs: number;
+    syncOutbox: number;
+  };
   createdAt: string;
+}
+
+export interface BackupSchedulerStatus {
+  enabled: boolean;
+  intervalHours: number;
+  retentionCount: number;
+  lastAutoBackupAt: string | null;
+  nextAutoBackupAt: string | null;
+  lastSchedulerCheck: string;
+  diskBackupCount: number;
+  totalStorageBytes: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  severity: 'info' | 'success' | 'warn' | 'error';
+  website_id?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface SystemSettings {
+  platformName: string;
+  ownerEmail: string;
+  defaultCurrency: string;
+  defaultLanguage: 'en' | 'ur' | 'ar';
+  retentionDays: number;
+  rateLimitPerMinute: number;
+  corsAllowedOrigins: string[];
+  maintenanceMode: boolean;
+  autoBackupEnabled: boolean;
+  backupIntervalHours: number;
+  backupRetentionCount: number;
+  lastAutoBackupAt?: string;
+  webhookRetries: number;
+  notificationsEnabled: boolean;
+  updatedAt: string;
 }
 
 export interface DashboardMetrics {
@@ -144,4 +205,6 @@ export interface DashboardMetrics {
   totalRevenuePKR: number;
   databaseStorageBytes: number;
   syncQueuePending: number;
+  backupsCount?: number;
+  unreadNotifications?: number;
 }

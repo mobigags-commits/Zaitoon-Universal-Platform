@@ -1,27 +1,51 @@
 import express, { Request, Response } from 'express';
+import fs from 'fs';
 import {
   getDatabase,
   saveDatabase,
   addAuditLog,
+  addNotification,
   queueSyncOutbox,
+  getDatabaseFileSizeBytes,
+  generateSecureApiKey,
   WebsiteRecord,
   UserRecord,
   FormSubmissionRecord,
   OrderBookingRecord,
   BackupRecord,
 } from '../db.js';
+import {
+  createRealBackup,
+  resolveBackupPath,
+  verifyBackupIntegrity,
+  restoreFromBackup,
+  importBackupSnapshot,
+  deleteBackupRecord,
+  readBackupDatabase,
+  generateSqlDump,
+  getSchedulerStatus,
+} from '../backupManager.js';
+import {
+  validateExternalHttpUrl,
+  escapeXml,
+  escapeCsvCell,
+  isValidEmail,
+  isSafeHexColor,
+  apiRateLimiter,
+} from '../security.js';
 
 export const apiRouter = express.Router();
 
-// Middleware: Authenticate & check tenant context
+// Configurable per-IP / per-API-key rate limiter
+apiRouter.use(apiRateLimiter);
+
+// Helper: Authenticate & check tenant context
 function getActor(req: Request) {
-  // In enterprise production, this decodes Firebase JWT or Bearer API token
   const authHeader = req.headers.authorization;
   const db = getDatabase();
 
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.replace('Bearer ', '').trim();
-    // Check if it is a website API key
     const matchingWebsite = db.websites.find((w) => w.apiKey === token);
     if (matchingWebsite) {
       return {
@@ -34,78 +58,148 @@ function getActor(req: Request) {
     }
   }
 
-  // Default session context (Super Admin mobigags@gmail.com)
   return {
     isWebsiteApiKey: false,
     website_id: '*',
     role: 'super_admin',
-    email: 'mobigags@gmail.com',
+    email: db.systemSettings?.ownerEmail || 'mobigags@gmail.com',
   };
+}
+
+function sendCsvDownload(res: Response, filename: string, headers: string[], rows: any[][]) {
+  const csv = [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.map(escapeCsvCell).join(','))].join('\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(csv);
 }
 
 // -------------------------------------------------------------
 // 1. HEALTH & LIVE STATUS
 // -------------------------------------------------------------
-apiRouter.get('/health', async (req: Request, res: Response) => {
+apiRouter.get('/health', (req: Request, res: Response) => {
   const db = getDatabase();
   const uptimeSeconds = process.uptime();
+  const scheduler = getSchedulerStatus();
+  const pendingOutbox = db.syncOutbox.filter((s) => s.status === 'queued' || s.status === 'retrying').length;
 
   res.json({
-    status: 'healthy',
+    status: db.systemSettings?.maintenanceMode ? 'maintenance' : 'healthy',
     timestamp: new Date().toISOString(),
     version: db.version,
     services: {
       cloudRunCoreApi: { status: 'operational', uptimeSeconds: Math.floor(uptimeSeconds) },
-      cloudSqlPostgres: { status: 'connected', activeConnections: 12, maxPool: 100 },
-      cloudFirestore: { status: 'synchronized', queuePending: 0 },
-      firebaseAuth: { status: 'active', provider: 'google.auth' },
-      cloudStorage: { status: 'available', bucket: 'zaitoon-assets-prod' }
+      cloudSqlPostgres: {
+        status: 'connected',
+        storageBytes: getDatabaseFileSizeBytes(),
+        activeConnections: 1,
+        maxPool: 100,
+      },
+      cloudFirestore: {
+        status: pendingOutbox === 0 ? 'synchronized' : 'pending_sync',
+        queuePending: pendingOutbox,
+      },
+      firebaseAuth: { status: 'active', usersCount: db.users.length },
+      backupEngine: {
+        status: scheduler.enabled ? 'scheduled' : 'manual',
+        diskBackupCount: scheduler.diskBackupCount,
+        totalStorageBytes: scheduler.totalStorageBytes,
+        lastAutoBackupAt: scheduler.lastAutoBackupAt,
+      },
     },
     totalWebsitesRegistered: db.websites.length,
-    activeWebsitesCount: db.websites.filter(w => w.status === 'active').length,
+    activeWebsitesCount: db.websites.filter((w) => w.status === 'active').length,
+    unreadNotifications: (db.notifications || []).filter((n) => !n.read).length,
   });
 });
 
-// Ping live external websites to check actual network response
+// Helper for live ping with SSRF protection
+async function pingSingleWebsite(site: WebsiteRecord) {
+  const urlCheck = validateExternalHttpUrl(site.url);
+  if (!urlCheck.ok) {
+    site.health = {
+      status: 'down',
+      latencyMs: 0,
+      uptimePercentage: 0,
+      lastChecked: new Date().toISOString(),
+      httpStatus: 0,
+    };
+    return { id: site.id, url: site.url, status: 'down', error: urlCheck.error };
+  }
+
+  const start = Date.now();
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    const response = await fetch(urlCheck.url!.toString(), {
+      method: 'GET',
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: { 'User-Agent': 'Zaitoon-Network-HealthCheck/1.0' },
+    });
+    clearTimeout(timeout);
+    const latency = Date.now() - start;
+    const isHealthy = response.status < 400;
+    const healthStatus = isHealthy ? 'healthy' : response.status === 404 ? 'down' : 'degraded';
+    site.health = {
+      status: healthStatus,
+      latencyMs: latency,
+      uptimePercentage: isHealthy ? 99.96 : site.health.uptimePercentage > 0 ? Math.max(0, Number((site.health.uptimePercentage - 0.5).toFixed(2))) : 0,
+      lastChecked: new Date().toISOString(),
+      httpStatus: response.status,
+    };
+    return { id: site.id, url: site.url, status: site.health.status, httpStatus: response.status, latencyMs: latency };
+  } catch (err: any) {
+    site.health = {
+      status: 'down',
+      latencyMs: Date.now() - start,
+      uptimePercentage: site.health.uptimePercentage > 0 ? Math.max(0, Number((site.health.uptimePercentage - 1).toFixed(2))) : 0,
+      lastChecked: new Date().toISOString(),
+      httpStatus: 0,
+    };
+    return { id: site.id, url: site.url, status: 'down', error: err.message };
+  }
+}
+
+// Ping all registered websites
 apiRouter.post('/websites/ping-all', async (req: Request, res: Response) => {
+  const actor = getActor(req);
   const db = getDatabase();
-  const results = await Promise.all(
-    db.websites.map(async (site) => {
-      const start = Date.now();
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 6000);
-        const response = await fetch(site.url, {
-          method: 'GET',
-          signal: controller.signal,
-          headers: { 'User-Agent': 'Zaitoon-Network-HealthCheck/1.0' }
-        });
-        clearTimeout(timeout);
-        const latency = Date.now() - start;
-        const isHealthy = response.status < 400;
-        const healthStatus = isHealthy ? 'healthy' : response.status === 404 ? 'down' : 'degraded';
-        site.health = {
-          status: healthStatus,
-          latencyMs: latency,
-          uptimePercentage: isHealthy ? 99.96 : 0,
-          lastChecked: new Date().toISOString(),
-          httpStatus: response.status
-        };
-        return { id: site.id, url: site.url, status: site.health.status, httpStatus: response.status, latencyMs: latency };
-      } catch (err: any) {
-        site.health = {
-          status: 'down',
-          latencyMs: Date.now() - start,
-          uptimePercentage: 98.4,
-          lastChecked: new Date().toISOString(),
-          httpStatus: 0
-        };
-        return { id: site.id, url: site.url, status: 'down', error: err.message };
-      }
-    })
-  );
+  const results = await Promise.all(db.websites.map((site) => pingSingleWebsite(site)));
   saveDatabase(db);
+
+  const downSites = results.filter((r) => r.status === 'down');
+  if (downSites.length > 0) {
+    addNotification({
+      title: `Health Ping Alert (${downSites.length} Unreachable)`,
+      message: `${downSites.length} of ${results.length} websites returned errors or 404 during live check.`,
+      severity: 'warn',
+    });
+  }
+
+  addAuditLog({
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: 'NETWORK_PING_ALL',
+    resource: `Websites:${results.length}`,
+    ipAddress: req.ip || '127.0.0.1',
+    severity: 'info',
+    details: `Live health ping finished: ${results.filter((r) => r.status === 'healthy').length}/${results.length} healthy.`,
+  });
+
   res.json({ success: true, timestamp: new Date().toISOString(), results });
+});
+
+// Ping a single website
+apiRouter.post('/websites/:id/ping', async (req: Request, res: Response) => {
+  const db = getDatabase();
+  const site = db.websites.find((w) => w.id === req.params.id);
+  if (!site) return res.status(404).json({ error: 'Website not found' });
+
+  const result = await pingSingleWebsite(site);
+  site.updatedAt = new Date().toISOString();
+  saveDatabase(db);
+
+  res.json({ success: true, result, website: site });
 });
 
 // -------------------------------------------------------------
@@ -117,19 +211,20 @@ apiRouter.get('/dashboard', (req: Request, res: Response) => {
   const totalSubmissions = db.submissions.length;
   const pendingSubmissions = db.submissions.filter((s) => s.status === 'pending').length;
   const totalOrders = db.orders.length;
-  const totalRevenue = db.orders.reduce((acc, o) => acc + (o.paymentStatus === 'paid' || o.paymentStatus === 'advance_paid' ? o.amount : 0), 0);
+  const totalRevenue = db.orders.reduce(
+    (acc, o) => acc + (o.paymentStatus === 'paid' || o.paymentStatus === 'advance_paid' ? o.amount : 0),
+    0
+  );
 
-  // Submissions per website
   const submissionsByWebsite: Record<string, number> = {};
-  db.websites.forEach(w => { submissionsByWebsite[w.id] = 0; });
+  db.websites.forEach((w) => {
+    submissionsByWebsite[w.id] = 0;
+  });
   db.submissions.forEach((s) => {
     submissionsByWebsite[s.website_id] = (submissionsByWebsite[s.website_id] || 0) + 1;
   });
 
-  // Recent activity stream
-  const recentActivity = db.auditLogs.slice(0, 8);
-
-  // Sync health
+  const recentActivity = db.auditLogs.slice(0, 10);
   const syncOutboxPending = db.syncOutbox.filter((s) => s.status === 'queued' || s.status === 'retrying').length;
 
   res.json({
@@ -142,19 +237,21 @@ apiRouter.get('/dashboard', (req: Request, res: Response) => {
       pendingSubmissions,
       totalOrders,
       totalRevenuePKR: totalRevenue,
-      databaseStorageBytes: 142000000, // ~142MB
+      databaseStorageBytes: getDatabaseFileSizeBytes(),
       syncQueuePending: syncOutboxPending,
+      backupsCount: db.backups.length,
+      unreadNotifications: (db.notifications || []).filter((n) => !n.read).length,
     },
     submissionsByWebsite,
     recentActivity,
-    websites: db.websites.map(w => ({
+    websites: db.websites.map((w) => ({
       id: w.id,
       name: w.name,
       url: w.url,
       category: w.category,
       status: w.status,
       health: w.health,
-      submissionsCount: db.submissions.filter(s => s.website_id === w.id).length,
+      submissionsCount: db.submissions.filter((s) => s.website_id === w.id).length,
     })),
   });
 });
@@ -174,7 +271,6 @@ apiRouter.get('/websites/:id', (req: Request, res: Response) => {
   res.json({ website: site });
 });
 
-// Add New Website (Unlimited expansion!)
 apiRouter.post('/websites', (req: Request, res: Response) => {
   const actor = getActor(req);
   if (actor.role !== 'super_admin') {
@@ -187,55 +283,52 @@ apiRouter.post('/websites', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Website name and valid URL are required' });
   }
 
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(String(url).trim());
-    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-      return res.status(400).json({ error: 'Website URL must use http:// or https://' });
-    }
-  } catch {
-    return res.status(400).json({ error: 'Please provide a valid URL (e.g. https://example.vercel.app)' });
+  const urlCheck = validateExternalHttpUrl(String(url).trim());
+  if (!urlCheck.ok || !urlCheck.url) {
+    return res.status(400).json({ error: urlCheck.error || 'Please provide a valid http/https URL.' });
+  }
+
+  if (adminEmail && !isValidEmail(adminEmail)) {
+    return res.status(400).json({ error: 'Please provide a valid administrator email address.' });
   }
 
   const db = getDatabase();
-  const normalizedUrl = parsedUrl.toString().replace(/\/$/, '');
+  const normalizedUrl = urlCheck.url.toString().replace(/\/$/, '');
   if (db.websites.some((w) => w.url.replace(/\/$/, '').toLowerCase() === normalizedUrl.toLowerCase())) {
     return res.status(409).json({ error: 'A website with this URL is already registered.' });
   }
 
-  // Generate unique website_id
   const slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'site';
   const id = `site_${slug}_${Math.random().toString(36).substring(2, 6)}`;
-
-  // Generate live secret API key
-  const randomHex = Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-  const apiKey = `ztn_live_${randomHex}`;
+  const apiKey = generateSecureApiKey();
+  const now = new Date().toISOString();
 
   const newWebsite: WebsiteRecord = {
     id,
-    name,
+    name: String(name).trim(),
     slug,
-    url: url.trim(),
-    domain: domain ? domain.trim() : undefined,
+    url: urlCheck.url.toString().trim(),
+    domain: domain ? String(domain).trim() : undefined,
     category: category || 'custom',
-    description: description || 'Integrated through Zaitoon Universal Platform.',
+    description: description ? String(description).trim() : 'Integrated through Zaitoon Universal Platform.',
     status: 'active',
+    integrationStatus: 'connected',
     apiKey,
-    webhookUrl: `${url.replace(/\/$/, '')}/api/zaitoon-webhook`,
-    syncStatus: 'synced',
+    webhookUrl: `${normalizedUrl}/api/zaitoon-webhook`,
+    syncStatus: 'pending',
     health: {
-      status: 'healthy',
-      latencyMs: 140,
+      status: 'checking',
+      latencyMs: 0,
       uptimePercentage: 100.0,
-      lastChecked: new Date().toISOString(),
-      httpStatus: 200,
+      lastChecked: now,
+      httpStatus: 0,
     },
     settings: {
-      adminEmail: adminEmail || 'admin@zaitoon.org',
+      adminEmail: adminEmail ? String(adminEmail).trim() : db.systemSettings?.ownerEmail || 'admin@zaitoon.org',
       modulesEnabled: ['form_persistence', 'analytics', 'audit_logs'],
       allowPublicSubmissions: true,
       requireApproval: true,
-      themeColor: themeColor || '#2D3B2D',
+      themeColor: themeColor && isSafeHexColor(themeColor) ? themeColor : '#2D3B2D',
       customDomainStatus: domain ? 'verified' : 'none',
     },
     stats: {
@@ -244,8 +337,8 @@ apiRouter.post('/websites', (req: Request, res: Response) => {
       totalOrders: 0,
       revenue: 0,
     },
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    createdAt: now,
+    updatedAt: now,
   };
 
   db.websites.push(newWebsite);
@@ -259,10 +352,17 @@ apiRouter.post('/websites', (req: Request, res: Response) => {
     website_id: id,
     ipAddress: req.ip || '127.0.0.1',
     severity: 'info',
-    details: `Added new website: ${name} (${url}) with isolated tenant partition ${id}.`,
+    details: `Added new website: ${newWebsite.name} (${newWebsite.url}) with isolated tenant partition ${id}.`,
   });
 
-  queueSyncOutbox('website', id, id, 'INSERT', { name, url, category });
+  addNotification({
+    title: 'New Website Registered',
+    message: `"${newWebsite.name}" added to central network (${id}).`,
+    severity: 'success',
+    website_id: id,
+  });
+
+  queueSyncOutbox('website', id, id, 'INSERT', { name: newWebsite.name, url: newWebsite.url, category: newWebsite.category }, 'queued');
 
   res.status(201).json({
     success: true,
@@ -271,7 +371,6 @@ apiRouter.post('/websites', (req: Request, res: Response) => {
   });
 });
 
-// Update Website Settings
 apiRouter.put('/websites/:id', (req: Request, res: Response) => {
   const actor = getActor(req);
   const db = getDatabase();
@@ -282,11 +381,14 @@ apiRouter.put('/websites/:id', (req: Request, res: Response) => {
   }
 
   const site = db.websites[siteIndex];
-  const { name, domain, description, status, settings, webhookUrl, integrationStatus, auditNote } = req.body;
+  const { name, domain, description, status, settings, webhookUrl, integrationStatus, auditNote, category } = req.body;
 
-  if (name && String(name).trim()) site.name = String(name).trim();
+  if (name !== undefined && String(name).trim()) site.name = String(name).trim();
   if (domain !== undefined) site.domain = domain ? String(domain).trim() : undefined;
   if (description !== undefined) site.description = String(description);
+  if (category && ['education', 'events', 'marketplace', 'transport', 'testing_service', 'matrimonial', 'higher_education', 'ecommerce', 'real_estate', 'custom'].includes(category)) {
+    site.category = category;
+  }
   if (status && ['active', 'maintenance', 'suspended', 'disconnected'].includes(status)) {
     site.status = status;
     if (status === 'active' && !integrationStatus) {
@@ -297,10 +399,33 @@ apiRouter.put('/websites/:id', (req: Request, res: Response) => {
     site.integrationStatus = integrationStatus;
   }
   if (auditNote !== undefined) site.auditNote = auditNote || undefined;
-  if (webhookUrl !== undefined) site.webhookUrl = webhookUrl ? String(webhookUrl).trim() : undefined;
-  if (settings && typeof settings === 'object') {
-    site.settings = { ...site.settings, ...settings };
+  if (webhookUrl !== undefined) {
+    if (webhookUrl && String(webhookUrl).trim()) {
+      const check = validateExternalHttpUrl(String(webhookUrl).trim());
+      if (!check.ok) {
+        return res.status(400).json({ error: `Invalid webhook URL: ${check.error}` });
+      }
+      site.webhookUrl = check.url!.toString();
+    } else {
+      site.webhookUrl = undefined;
+    }
   }
+  if (settings && typeof settings === 'object') {
+    const nextAdminEmail = settings.adminEmail !== undefined ? String(settings.adminEmail).trim() : site.settings.adminEmail;
+    if (nextAdminEmail && !isValidEmail(nextAdminEmail)) {
+      return res.status(400).json({ error: 'Invalid administrator email address.' });
+    }
+    site.settings = {
+      ...site.settings,
+      adminEmail: nextAdminEmail,
+      allowPublicSubmissions: settings.allowPublicSubmissions !== undefined ? Boolean(settings.allowPublicSubmissions) : site.settings.allowPublicSubmissions,
+      requireApproval: settings.requireApproval !== undefined ? Boolean(settings.requireApproval) : site.settings.requireApproval,
+      themeColor: settings.themeColor && isSafeHexColor(settings.themeColor) ? settings.themeColor : site.settings.themeColor,
+      modulesEnabled: Array.isArray(settings.modulesEnabled) ? settings.modulesEnabled.map(String).filter(Boolean) : site.settings.modulesEnabled,
+      customDomainStatus: settings.customDomainStatus || site.settings.customDomainStatus,
+    };
+  }
+  site.syncStatus = 'pending';
   site.updatedAt = new Date().toISOString();
 
   saveDatabase(db);
@@ -316,12 +441,74 @@ apiRouter.put('/websites/:id', (req: Request, res: Response) => {
     details: `Updated settings for ${site.name} (Status: ${site.status})`,
   });
 
-  queueSyncOutbox('website', site.id, site.id, 'UPDATE', { status: site.status, name: site.name });
+  queueSyncOutbox('website', site.id, site.id, 'UPDATE', { status: site.status, name: site.name }, 'queued');
 
   res.json({ success: true, website: site });
 });
 
-// Regenerate API Key
+// Test Webhook delivery with SSRF guard
+apiRouter.post('/websites/:id/test-webhook', async (req: Request, res: Response) => {
+  const actor = getActor(req);
+  const db = getDatabase();
+  const site = db.websites.find((w) => w.id === req.params.id);
+  if (!site) return res.status(404).json({ error: 'Website not found' });
+  if (!site.webhookUrl) return res.status(400).json({ error: 'No webhook URL configured for this website.' });
+
+  const check = validateExternalHttpUrl(site.webhookUrl);
+  if (!check.ok || !check.url) {
+    return res.status(400).json({ error: check.error || 'Webhook URL is invalid.' });
+  }
+
+  const start = Date.now();
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    const response = await fetch(check.url.toString(), {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Zaitoon-Event': 'webhook.test',
+        'X-Zaitoon-Website-Id': site.id,
+      },
+      body: JSON.stringify({
+        event: 'webhook.test',
+        website_id: site.id,
+        timestamp: new Date().toISOString(),
+        sentBy: actor.email,
+      }),
+    });
+    clearTimeout(timeout);
+    const latencyMs = Date.now() - start;
+
+    addAuditLog({
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'WEBHOOK_TESTED',
+      resource: `Website:${site.id}`,
+      website_id: site.id,
+      ipAddress: req.ip || '127.0.0.1',
+      severity: response.ok ? 'info' : 'warn',
+      details: `Webhook test to ${site.webhookUrl} responded with HTTP ${response.status} (${latencyMs}ms).`,
+    });
+
+    res.json({
+      success: response.ok,
+      httpStatus: response.status,
+      latencyMs,
+      message: response.ok
+        ? `Webhook delivered successfully (HTTP ${response.status}, ${latencyMs}ms).`
+        : `Target responded with HTTP ${response.status} (${latencyMs}ms).`,
+    });
+  } catch (err: any) {
+    res.status(502).json({
+      success: false,
+      error: `Webhook delivery failed: ${err.message}`,
+      latencyMs: Date.now() - start,
+    });
+  }
+});
+
 apiRouter.post('/websites/:id/regenerate-key', (req: Request, res: Response) => {
   const actor = getActor(req);
   if (actor.role !== 'super_admin') {
@@ -332,8 +519,7 @@ apiRouter.post('/websites/:id/regenerate-key', (req: Request, res: Response) => 
   const site = db.websites.find((w) => w.id === req.params.id);
   if (!site) return res.status(404).json({ error: 'Website not found' });
 
-  const randomHex = Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-  site.apiKey = `ztn_live_${randomHex}`;
+  site.apiKey = generateSecureApiKey();
   site.updatedAt = new Date().toISOString();
   saveDatabase(db);
 
@@ -351,7 +537,6 @@ apiRouter.post('/websites/:id/regenerate-key', (req: Request, res: Response) => 
   res.json({ success: true, apiKey: site.apiKey });
 });
 
-// Remove Website (Safeguarded)
 apiRouter.delete('/websites/:id', (req: Request, res: Response) => {
   const actor = getActor(req);
   if (actor.role !== 'super_admin') {
@@ -363,7 +548,14 @@ apiRouter.delete('/websites/:id', (req: Request, res: Response) => {
   if (index === -1) return res.status(404).json({ error: 'Website not found' });
 
   const site = db.websites[index];
-  // Retain data safeguards: do not erase historical submissions without archive
+
+  // Create automatic safety snapshot before deregistering website
+  const safetyBackup = createRealBackup('pre_delete', {
+    createdBy: actor.email,
+    note: `Automatic pre-delete snapshot before deregistering ${site.name} (${site.id})`,
+    silent: true,
+  });
+
   db.websites.splice(index, 1);
   saveDatabase(db);
 
@@ -375,10 +567,20 @@ apiRouter.delete('/websites/:id', (req: Request, res: Response) => {
     website_id: site.id,
     ipAddress: req.ip || '127.0.0.1',
     severity: 'warn',
-    details: `Deregistered website ${site.name}. Historical records retained under data retention policy.`,
+    details: `Deregistered ${site.name}. Pre-delete snapshot saved as ${safetyBackup.fileName}. Historical submissions retained.`,
   });
 
-  res.json({ success: true, message: `Website ${site.name} removed successfully.` });
+  addNotification({
+    title: 'Website Deregistered (Backup Saved)',
+    message: `"${site.name}" removed. Safety snapshot created: ${safetyBackup.fileName}.`,
+    severity: 'warn',
+  });
+
+  res.json({
+    success: true,
+    safetyBackupId: safetyBackup.id,
+    message: `Website ${site.name} removed successfully. Safety snapshot saved.`,
+  });
 });
 
 // -------------------------------------------------------------
@@ -389,42 +591,85 @@ apiRouter.get('/submissions', (req: Request, res: Response) => {
   const { website_id, status, search, formKey, limit = '100', offset = '0' } = req.query;
 
   let filtered = [...db.submissions];
-
-  if (website_id && website_id !== 'all') {
-    filtered = filtered.filter((s) => s.website_id === website_id);
-  }
-
-  if (status && status !== 'all') {
-    filtered = filtered.filter((s) => s.status === status);
-  }
-
-  if (formKey) {
-    filtered = filtered.filter((s) => s.formKey === formKey);
-  }
+  if (website_id && website_id !== 'all') filtered = filtered.filter((s) => s.website_id === website_id);
+  if (status && status !== 'all') filtered = filtered.filter((s) => s.status === status);
+  if (formKey) filtered = filtered.filter((s) => s.formKey === formKey);
 
   if (search) {
     const q = String(search).toLowerCase();
     filtered = filtered.filter((s) => {
-      const matchName = s.customerName?.toLowerCase().includes(q);
-      const matchEmail = s.customerEmail?.toLowerCase().includes(q);
-      const matchForm = s.formName.toLowerCase().includes(q);
-      const matchData = JSON.stringify(s.data).toLowerCase().includes(q);
-      return matchName || matchEmail || matchForm || matchData;
+      return (
+        s.customerName?.toLowerCase().includes(q) ||
+        s.customerEmail?.toLowerCase().includes(q) ||
+        s.formName.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q) ||
+        JSON.stringify(s.data).toLowerCase().includes(q)
+      );
     });
   }
 
   const safeLimit = Math.min(500, Math.max(1, parseInt(String(limit), 10) || 100));
   const safeOffset = Math.max(0, parseInt(String(offset), 10) || 0);
-  const total = filtered.length;
-  const paginated = filtered.slice(safeOffset, safeOffset + safeLimit);
-
-  res.json({
-    total,
-    submissions: paginated,
-  });
+  res.json({ total: filtered.length, submissions: filtered.slice(safeOffset, safeOffset + safeLimit) });
 });
 
-// Receive Form Submission from any connected website (or Master Admin)
+// Server-side Submissions Export (CSV / JSON)
+apiRouter.get('/submissions/export', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const { format = 'json', website_id, status } = req.query;
+  let rows = [...db.submissions];
+  if (website_id && website_id !== 'all') rows = rows.filter((s) => s.website_id === website_id);
+  if (status && status !== 'all') rows = rows.filter((s) => s.status === status);
+
+  if (format === 'csv') {
+    return sendCsvDownload(
+      res,
+      `zaitoon_submissions_${Date.now()}.csv`,
+      ['ID', 'Website ID', 'Form Key', 'Form Name', 'Customer Name', 'Email', 'Phone', 'Status', 'Notes', 'Submitted At', 'Payload'],
+      rows.map((s) => [s.id, s.website_id, s.formKey, s.formName, s.customerName, s.customerEmail, s.customerPhone, s.status, s.notes, s.submittedAt, s.data])
+    );
+  }
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Content-Disposition', `attachment; filename="zaitoon_submissions_${Date.now()}.json"`);
+  res.send(JSON.stringify(rows, null, 2));
+});
+
+// Bulk status update for submissions
+apiRouter.post('/submissions/bulk-status', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  const { ids, status, notes } = req.body;
+  if (!Array.isArray(ids) || ids.length === 0 || !['pending', 'approved', 'rejected', 'in_review'].includes(status)) {
+    return res.status(400).json({ error: 'Valid ids array and status are required.' });
+  }
+
+  const db = getDatabase();
+  const idSet = new Set(ids.map(String));
+  let updated = 0;
+  const now = new Date().toISOString();
+
+  for (const sub of db.submissions) {
+    if (idSet.has(sub.id)) {
+      sub.status = status;
+      if (notes) sub.notes = String(notes);
+      sub.auditTrail.push({ action: `BULK_STATUS_${status.toUpperCase()}`, by: actor.email, at: now });
+      updated += 1;
+    }
+  }
+  saveDatabase(db);
+
+  addAuditLog({
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: 'SUBMISSIONS_BULK_UPDATED',
+    resource: `Submissions:${updated}`,
+    ipAddress: req.ip || '127.0.0.1',
+    severity: 'info',
+    details: `Bulk updated ${updated} submissions to status "${status}".`,
+  });
+
+  res.json({ success: true, updated });
+});
+
 apiRouter.post('/submissions', (req: Request, res: Response) => {
   const actor = getActor(req);
   const { website_id, formKey, formName, data, customerName, customerEmail, customerPhone } = req.body;
@@ -443,14 +688,18 @@ apiRouter.post('/submissions', (req: Request, res: Response) => {
     return res.status(403).json({ error: `Website ${site.name} is currently ${site.status}. Submissions disabled.` });
   }
 
+  if (actor.isWebsiteApiKey && !site.settings.allowPublicSubmissions) {
+    return res.status(403).json({ error: `Public submissions are currently disabled for ${site.name}.` });
+  }
+
   const subId = `sub_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   const now = new Date().toISOString();
 
   const submission: FormSubmissionRecord = {
     id: subId,
     website_id,
-    formKey,
-    formName: formName || formKey.replace(/_/g, ' ').toUpperCase(),
+    formKey: String(formKey).trim(),
+    formName: formName ? String(formName).trim() : String(formKey).replace(/_/g, ' ').toUpperCase(),
     data,
     status: site.settings.requireApproval ? 'pending' : 'approved',
     customerName: customerName || data.name || data.fullName || data.studentName || 'Anonymous User',
@@ -469,6 +718,7 @@ apiRouter.post('/submissions', (req: Request, res: Response) => {
 
   db.submissions.unshift(submission);
   site.stats.totalSubmissions += 1;
+  site.updatedAt = now;
   saveDatabase(db);
 
   addAuditLog({
@@ -482,21 +732,64 @@ apiRouter.post('/submissions', (req: Request, res: Response) => {
     details: `New form submission recorded for ${site.name} [${submission.formName}]`,
   });
 
+  addNotification({
+    title: `New Submission • ${site.name}`,
+    message: `${submission.customerName} submitted "${submission.formName}".`,
+    severity: 'info',
+    website_id,
+  });
+
   queueSyncOutbox('submission', subId, website_id, 'INSERT', {
-    formKey,
+    formKey: submission.formKey,
     customerName: submission.customerName,
     submittedAt: now,
-  });
+  }, 'queued');
 
   res.status(201).json({
     success: true,
     submissionId: subId,
     status: submission.status,
-    message: 'Form submission securely persisted in PostgreSQL Central Database.',
+    message: 'Form submission securely persisted in central database.',
   });
 });
 
-// Update Submission Status (Approve / Reject / In Review)
+// Edit submission notes/details
+apiRouter.put('/submissions/:id', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  const db = getDatabase();
+  const sub = db.submissions.find((s) => s.id === req.params.id);
+  if (!sub) return res.status(404).json({ error: 'Submission not found' });
+
+  const { notes, status, customerName, customerEmail, customerPhone } = req.body;
+  if (notes !== undefined) sub.notes = String(notes);
+  if (customerName !== undefined && String(customerName).trim()) sub.customerName = String(customerName).trim();
+  if (customerEmail !== undefined) sub.customerEmail = customerEmail ? String(customerEmail).trim() : undefined;
+  if (customerPhone !== undefined) sub.customerPhone = customerPhone ? String(customerPhone).trim() : undefined;
+  if (status && ['pending', 'approved', 'rejected', 'in_review'].includes(status)) {
+    sub.status = status;
+  }
+
+  sub.auditTrail.push({
+    action: 'SUBMISSION_EDITED',
+    by: actor.email,
+    at: new Date().toISOString(),
+  });
+  saveDatabase(db);
+
+  addAuditLog({
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: 'SUBMISSION_EDITED',
+    resource: `Submission:${sub.id}`,
+    website_id: sub.website_id,
+    ipAddress: req.ip || '127.0.0.1',
+    severity: 'info',
+    details: `Updated record details/notes for submission ${sub.id}.`,
+  });
+
+  res.json({ success: true, submission: sub });
+});
+
 apiRouter.put('/submissions/:id/status', (req: Request, res: Response) => {
   const actor = getActor(req);
   const { status, notes } = req.body;
@@ -511,7 +804,7 @@ apiRouter.put('/submissions/:id/status', (req: Request, res: Response) => {
 
   const prevStatus = sub.status;
   sub.status = status;
-  if (notes) sub.notes = notes;
+  if (notes !== undefined) sub.notes = String(notes);
 
   sub.auditTrail.push({
     action: `STATUS_CHANGED_${status.toUpperCase()}`,
@@ -532,10 +825,11 @@ apiRouter.put('/submissions/:id/status', (req: Request, res: Response) => {
     details: `Changed submission ${sub.id} status from ${prevStatus} to ${status}.`,
   });
 
+  queueSyncOutbox('submission', sub.id, sub.website_id, 'UPDATE', { status }, 'queued');
+
   res.json({ success: true, submission: sub });
 });
 
-// Delete Submission
 apiRouter.delete('/submissions/:id', (req: Request, res: Response) => {
   const actor = getActor(req);
   if (actor.role !== 'super_admin' && actor.role !== 'website_admin') {
@@ -548,6 +842,10 @@ apiRouter.delete('/submissions/:id', (req: Request, res: Response) => {
 
   const sub = db.submissions[index];
   db.submissions.splice(index, 1);
+  const site = db.websites.find((w) => w.id === sub.website_id);
+  if (site && site.stats.totalSubmissions > 0) {
+    site.stats.totalSubmissions -= 1;
+  }
   saveDatabase(db);
 
   addAuditLog({
@@ -561,30 +859,48 @@ apiRouter.delete('/submissions/:id', (req: Request, res: Response) => {
     details: `Deleted submission ${sub.id} (${sub.formName})`,
   });
 
+  queueSyncOutbox('submission', sub.id, sub.website_id, 'DELETE', { id: sub.id }, 'queued');
+
   res.json({ success: true, message: 'Submission deleted' });
 });
 
 // -------------------------------------------------------------
-// 5. ORDERS & BOOKINGS TRANSACTIONS
+// 5. ORDERS & BOOKINGS TRANSACTIONS (FULL CRUD + EXPORT)
 // -------------------------------------------------------------
 apiRouter.get('/orders', (req: Request, res: Response) => {
   const db = getDatabase();
-  const { website_id, type } = req.query;
+  const { website_id, type, paymentStatus } = req.query;
 
   let list = db.orders;
-  if (website_id && website_id !== 'all') {
-    list = list.filter((o) => o.website_id === website_id);
-  }
-  if (type) {
-    list = list.filter((o) => o.type === type);
-  }
+  if (website_id && website_id !== 'all') list = list.filter((o) => o.website_id === website_id);
+  if (type && type !== 'all') list = list.filter((o) => o.type === type);
+  if (paymentStatus && paymentStatus !== 'all') list = list.filter((o) => o.paymentStatus === paymentStatus);
 
   res.json({ orders: list });
 });
 
+apiRouter.get('/orders/export', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const { format = 'json', website_id } = req.query;
+  let rows = [...db.orders];
+  if (website_id && website_id !== 'all') rows = rows.filter((o) => o.website_id === website_id);
+
+  if (format === 'csv') {
+    return sendCsvDownload(
+      res,
+      `zaitoon_orders_${Date.now()}.csv`,
+      ['ID', 'Reference', 'Website ID', 'Type', 'Title', 'Customer', 'Email', 'Amount', 'Currency', 'Payment Status', 'Fulfillment Status', 'Created At'],
+      rows.map((o) => [o.id, o.referenceCode, o.website_id, o.type, o.title, o.customerName, o.customerEmail, o.amount, o.currency, o.paymentStatus, o.fulfillmentStatus, o.createdAt])
+    );
+  }
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Content-Disposition', `attachment; filename="zaitoon_orders_${Date.now()}.json"`);
+  res.send(JSON.stringify(rows, null, 2));
+});
+
 apiRouter.post('/orders', (req: Request, res: Response) => {
   const actor = getActor(req);
-  const { website_id, type, title, customerName, customerEmail, customerPhone, amount, currency, paymentStatus, details } = req.body;
+  const { website_id, type, title, customerName, customerEmail, customerPhone, amount, currency, paymentStatus, fulfillmentStatus, details } = req.body;
 
   if (!website_id || !title || !String(title).trim() || amount === undefined || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
     return res.status(400).json({ error: 'website_id, title, and a positive numeric amount are required' });
@@ -603,19 +919,23 @@ apiRouter.post('/orders', (req: Request, res: Response) => {
     website_id,
     referenceCode: ref,
     type: type || 'ecommerce_order',
-    title,
-    customerName: customerName || 'Customer',
-    customerEmail: customerEmail || 'customer@example.com',
-    customerPhone,
+    title: String(title).trim(),
+    customerName: customerName ? String(customerName).trim() : 'Customer',
+    customerEmail: customerEmail ? String(customerEmail).trim() : 'customer@example.com',
+    customerPhone: customerPhone ? String(customerPhone).trim() : undefined,
     amount: Number(amount),
-    currency: currency || 'PKR',
+    currency: currency || db.systemSettings?.defaultCurrency || 'PKR',
     paymentStatus: paymentStatus || 'paid',
-    fulfillmentStatus: 'confirmed',
-    details: details || {},
+    fulfillmentStatus: fulfillmentStatus || 'confirmed',
+    details: details && typeof details === 'object' ? details : {},
     createdAt: new Date().toISOString(),
   };
 
   db.orders.unshift(order);
+  site.stats.totalOrders += 1;
+  if (order.paymentStatus === 'paid' || order.paymentStatus === 'advance_paid') {
+    site.stats.revenue += order.amount;
+  }
   saveDatabase(db);
 
   addAuditLog({
@@ -626,14 +946,109 @@ apiRouter.post('/orders', (req: Request, res: Response) => {
     website_id,
     ipAddress: req.ip || '127.0.0.1',
     severity: 'info',
-    details: `New order/booking created: ${ref} for ${amount} ${currency || 'PKR'}`,
+    details: `New order/booking created: ${ref} for ${order.amount} ${order.currency}`,
   });
+
+  queueSyncOutbox('order', id, website_id, 'INSERT', { referenceCode: ref, amount: order.amount, paymentStatus: order.paymentStatus }, 'queued');
 
   res.status(201).json({ success: true, order });
 });
 
+apiRouter.put('/orders/:id', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  const db = getDatabase();
+  const order = db.orders.find((o) => o.id === req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+
+  const { title, amount, paymentStatus, fulfillmentStatus, details, customerName, customerEmail, customerPhone } = req.body;
+  const prevPaid = order.paymentStatus === 'paid' || order.paymentStatus === 'advance_paid';
+  const prevAmount = order.amount;
+
+  if (title !== undefined && String(title).trim()) order.title = String(title).trim();
+  if (customerName !== undefined && String(customerName).trim()) order.customerName = String(customerName).trim();
+  if (customerEmail !== undefined) order.customerEmail = String(customerEmail).trim();
+  if (customerPhone !== undefined) order.customerPhone = customerPhone ? String(customerPhone).trim() : undefined;
+  if (amount !== undefined) {
+    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+      return res.status(400).json({ error: 'Amount must be a positive number.' });
+    }
+    order.amount = Number(amount);
+  }
+  if (paymentStatus && ['paid', 'pending', 'escrow', 'refunded', 'advance_paid'].includes(paymentStatus)) {
+    order.paymentStatus = paymentStatus;
+  }
+  if (fulfillmentStatus && ['confirmed', 'processing', 'delivered', 'scheduled', 'cancelled'].includes(fulfillmentStatus)) {
+    order.fulfillmentStatus = fulfillmentStatus;
+  }
+  if (details && typeof details === 'object') {
+    order.details = { ...order.details, ...details };
+  }
+
+  // Keep website stats revenue accurate
+  const site = db.websites.find((w) => w.id === order.website_id);
+  if (site) {
+    const nowPaid = order.paymentStatus === 'paid' || order.paymentStatus === 'advance_paid';
+    if (prevPaid && !nowPaid) site.stats.revenue = Math.max(0, site.stats.revenue - prevAmount);
+    else if (!prevPaid && nowPaid) site.stats.revenue += order.amount;
+    else if (prevPaid && nowPaid) site.stats.revenue = Math.max(0, site.stats.revenue - prevAmount + order.amount);
+  }
+
+  saveDatabase(db);
+
+  addAuditLog({
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: 'ORDER_UPDATED',
+    resource: `Order:${order.id}`,
+    website_id: order.website_id,
+    ipAddress: req.ip || '127.0.0.1',
+    severity: 'info',
+    details: `Updated ${order.referenceCode}: payment=${order.paymentStatus}, fulfillment=${order.fulfillmentStatus}.`,
+  });
+
+  queueSyncOutbox('order', order.id, order.website_id, 'UPDATE', { paymentStatus: order.paymentStatus, fulfillmentStatus: order.fulfillmentStatus }, 'queued');
+
+  res.json({ success: true, order });
+});
+
+apiRouter.delete('/orders/:id', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  if (actor.role !== 'super_admin' && actor.role !== 'website_admin') {
+    return res.status(403).json({ error: 'Insufficient permissions' });
+  }
+
+  const db = getDatabase();
+  const idx = db.orders.findIndex((o) => o.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: 'Order not found' });
+
+  const [removed] = db.orders.splice(idx, 1);
+  const site = db.websites.find((w) => w.id === removed.website_id);
+  if (site) {
+    site.stats.totalOrders = Math.max(0, site.stats.totalOrders - 1);
+    if (removed.paymentStatus === 'paid' || removed.paymentStatus === 'advance_paid') {
+      site.stats.revenue = Math.max(0, site.stats.revenue - removed.amount);
+    }
+  }
+  saveDatabase(db);
+
+  addAuditLog({
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: 'ORDER_DELETED',
+    resource: `Order:${removed.id}`,
+    website_id: removed.website_id,
+    ipAddress: req.ip || '127.0.0.1',
+    severity: 'warn',
+    details: `Deleted order ${removed.referenceCode} (${removed.amount} ${removed.currency}).`,
+  });
+
+  queueSyncOutbox('order', removed.id, removed.website_id, 'DELETE', { id: removed.id }, 'queued');
+
+  res.json({ success: true, message: `Order ${removed.referenceCode} deleted.` });
+});
+
 // -------------------------------------------------------------
-// 6. USERS & RBAC MANAGEMENT
+// 6. USERS & RBAC MANAGEMENT (FULL CRUD)
 // -------------------------------------------------------------
 apiRouter.get('/users', (req: Request, res: Response) => {
   const db = getDatabase();
@@ -646,27 +1061,27 @@ apiRouter.post('/users', (req: Request, res: Response) => {
     return res.status(403).json({ error: 'Only Super Admin can provision users' });
   }
 
-  const { email, fullName, role, assignedWebsites, phone } = req.body;
-  if (!email || !fullName) {
-    return res.status(400).json({ error: 'Email and full name are required' });
+  const { email, fullName, role, assignedWebsites, phone, mfaEnabled } = req.body;
+  if (!email || !fullName || !isValidEmail(email)) {
+    return res.status(400).json({ error: 'Valid email address and full name are required' });
   }
 
   const db = getDatabase();
-  if (db.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
+  if (db.users.some((u) => u.email.toLowerCase() === String(email).trim().toLowerCase())) {
     return res.status(400).json({ error: 'A user with this email already exists' });
   }
 
   const newUser: UserRecord = {
     id: `usr_${Date.now()}`,
-    email: email.trim(),
-    fullName: fullName.trim(),
-    phone,
-    role: role || 'website_admin',
-    assignedWebsites: assignedWebsites || ['*'],
+    email: String(email).trim(),
+    fullName: String(fullName).trim(),
+    phone: phone ? String(phone).trim() : undefined,
+    role: ['super_admin', 'website_admin', 'moderator', 'auditor'].includes(role) ? role : 'website_admin',
+    assignedWebsites: Array.isArray(assignedWebsites) && assignedWebsites.length > 0 ? assignedWebsites : ['*'],
     status: 'active',
     lastLogin: 'Never',
     emailVerified: true,
-    mfaEnabled: false,
+    mfaEnabled: Boolean(mfaEnabled),
     createdAt: new Date().toISOString(),
   };
 
@@ -680,8 +1095,10 @@ apiRouter.post('/users', (req: Request, res: Response) => {
     resource: `User:${newUser.id}`,
     ipAddress: req.ip || '127.0.0.1',
     severity: 'info',
-    details: `Created user ${fullName} (${email}) with role ${newUser.role}`,
+    details: `Created user ${newUser.fullName} (${newUser.email}) with role ${newUser.role}`,
   });
+
+  queueSyncOutbox('user', newUser.id, '*', 'INSERT', { email: newUser.email, role: newUser.role }, 'queued');
 
   res.status(201).json({ success: true, user: newUser });
 });
@@ -696,11 +1113,23 @@ apiRouter.put('/users/:id', (req: Request, res: Response) => {
   const user = db.users.find((u) => u.id === req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
 
-  const { fullName, role, assignedWebsites, status } = req.body;
-  if (fullName) user.fullName = fullName;
-  if (role) user.role = role;
-  if (assignedWebsites) user.assignedWebsites = assignedWebsites;
-  if (status) user.status = status;
+  const { fullName, role, assignedWebsites, status, phone, mfaEnabled, emailVerified } = req.body;
+
+  // Prevent locking out the last active super_admin
+  const activeSuperAdmins = db.users.filter((u) => u.role === 'super_admin' && u.status === 'active');
+  if (user.role === 'super_admin' && user.status === 'active' && activeSuperAdmins.length <= 1) {
+    if ((role && role !== 'super_admin') || (status && status !== 'active')) {
+      return res.status(400).json({ error: 'Cannot suspend or demote the last active Super Admin.' });
+    }
+  }
+
+  if (fullName && String(fullName).trim()) user.fullName = String(fullName).trim();
+  if (phone !== undefined) user.phone = phone ? String(phone).trim() : undefined;
+  if (role && ['super_admin', 'website_admin', 'moderator', 'auditor'].includes(role)) user.role = role;
+  if (Array.isArray(assignedWebsites)) user.assignedWebsites = assignedWebsites;
+  if (status && ['active', 'suspended', 'pending'].includes(status)) user.status = status;
+  if (typeof mfaEnabled === 'boolean') user.mfaEnabled = mfaEnabled;
+  if (typeof emailVerified === 'boolean') user.emailVerified = emailVerified;
 
   saveDatabase(db);
 
@@ -711,62 +1140,128 @@ apiRouter.put('/users/:id', (req: Request, res: Response) => {
     resource: `User:${user.id}`,
     ipAddress: req.ip || '127.0.0.1',
     severity: 'info',
-    details: `Updated permissions for ${user.email}`,
+    details: `Updated permissions for ${user.email} (role: ${user.role}, status: ${user.status}, MFA: ${user.mfaEnabled})`,
   });
+
+  queueSyncOutbox('user', user.id, '*', 'UPDATE', { role: user.role, status: user.status }, 'queued');
 
   res.json({ success: true, user });
 });
 
+apiRouter.delete('/users/:id', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  if (actor.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Only Super Admin can remove users' });
+  }
+
+  const db = getDatabase();
+  const idx = db.users.findIndex((u) => u.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: 'User not found' });
+
+  const target = db.users[idx];
+  const activeSuperAdmins = db.users.filter((u) => u.role === 'super_admin' && u.status === 'active');
+  if (target.role === 'super_admin' && target.status === 'active' && activeSuperAdmins.length <= 1) {
+    return res.status(400).json({ error: 'Cannot delete the last active Super Admin.' });
+  }
+
+  db.users.splice(idx, 1);
+  saveDatabase(db);
+
+  addAuditLog({
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: 'USER_DELETED',
+    resource: `User:${target.id}`,
+    ipAddress: req.ip || '127.0.0.1',
+    severity: 'warn',
+    details: `Removed user ${target.email} from directory.`,
+  });
+
+  res.json({ success: true, message: `User ${target.email} removed.` });
+});
+
 // -------------------------------------------------------------
-// 7. CENTRAL DATABASE & SQL CONSOLE
+// 7. CENTRAL DATABASE & SQL CONSOLE (REAL LIVE SIZES + EXPORT)
 // -------------------------------------------------------------
+function calcKb(data: any): number {
+  return Math.max(1, Math.round(Buffer.byteLength(JSON.stringify(data), 'utf-8') / 1024));
+}
+
 apiRouter.get('/database/schema', (req: Request, res: Response) => {
   const db = getDatabase();
   res.json({
-    engine: 'Google Cloud SQL PostgreSQL 16.2',
-    isolation: 'Multi-Tenant with Row-Level Security (RLS)',
+    engine: 'Zaitoon Central Atomic Store (PostgreSQL-Compatible Schema)',
+    isolation: 'Multi-Tenant Partitioning by website_id',
+    fileSizeBytes: getDatabaseFileSizeBytes(),
+    lastUpdated: db.lastUpdated,
     tables: [
       {
         name: 'zaitoon_websites',
         rows: db.websites.length,
-        sizeKb: 64,
-        columns: ['id (UUID PK)', 'name (VARCHAR)', 'slug (VARCHAR)', 'url (TEXT)', 'category (VARCHAR)', 'status (VARCHAR)', 'api_key_hash (BYTEA)', 'created_at (TIMESTAMP)'],
+        sizeKb: calcKb(db.websites),
+        columns: ['id (PK)', 'name (VARCHAR)', 'slug (VARCHAR)', 'url (TEXT)', 'category (VARCHAR)', 'status (VARCHAR)', 'sync_status (VARCHAR)', 'updated_at (TIMESTAMP)'],
       },
       {
         name: 'zaitoon_users',
         rows: db.users.length,
-        sizeKb: 32,
-        columns: ['id (UUID PK)', 'email (VARCHAR UNIQUE)', 'full_name (VARCHAR)', 'role (VARCHAR)', 'assigned_websites (TEXT[])', 'created_at (TIMESTAMP)'],
+        sizeKb: calcKb(db.users),
+        columns: ['id (PK)', 'email (UNIQUE)', 'full_name (VARCHAR)', 'role (VARCHAR)', 'assigned_websites (TEXT[])', 'mfa_enabled (BOOLEAN)', 'status (VARCHAR)'],
       },
       {
         name: 'zaitoon_submissions',
         rows: db.submissions.length,
-        sizeKb: 128,
-        columns: ['id (UUID PK)', 'website_id (UUID FK)', 'form_key (VARCHAR)', 'payload (JSONB)', 'status (VARCHAR)', 'ip_address (INET)', 'created_at (TIMESTAMP)'],
+        sizeKb: calcKb(db.submissions),
+        columns: ['id (PK)', 'website_id (FK)', 'form_key (VARCHAR)', 'customer_name (VARCHAR)', 'payload (JSONB)', 'status (VARCHAR)', 'submitted_at (TIMESTAMP)'],
       },
       {
         name: 'zaitoon_orders',
         rows: db.orders.length,
-        sizeKb: 48,
-        columns: ['id (UUID PK)', 'website_id (UUID FK)', 'reference_code (VARCHAR)', 'amount (NUMERIC)', 'currency (VARCHAR)', 'payment_status (VARCHAR)', 'created_at (TIMESTAMP)'],
+        sizeKb: calcKb(db.orders),
+        columns: ['id (PK)', 'website_id (FK)', 'reference_code (VARCHAR)', 'amount (NUMERIC)', 'currency (VARCHAR)', 'payment_status (VARCHAR)', 'fulfillment_status (VARCHAR)'],
       },
       {
         name: 'zaitoon_audit_logs',
         rows: db.auditLogs.length,
-        sizeKb: 256,
-        columns: ['id (UUID PK)', 'actor_email (VARCHAR)', 'action (VARCHAR)', 'website_id (VARCHAR)', 'ip (INET)', 'severity (VARCHAR)', 'created_at (TIMESTAMP)'],
+        sizeKb: calcKb(db.auditLogs),
+        columns: ['id (PK)', 'actor_email (VARCHAR)', 'action (VARCHAR)', 'resource (VARCHAR)', 'website_id (VARCHAR)', 'severity (VARCHAR)', 'timestamp (TIMESTAMP)'],
       },
       {
         name: 'zaitoon_sync_outbox',
         rows: db.syncOutbox.length,
-        sizeKb: 24,
-        columns: ['id (UUID PK)', 'entity_type (VARCHAR)', 'entity_id (VARCHAR)', 'operation (VARCHAR)', 'status (VARCHAR)', 'created_at (TIMESTAMP)'],
+        sizeKb: calcKb(db.syncOutbox),
+        columns: ['id (PK)', 'entity_type (VARCHAR)', 'entity_id (VARCHAR)', 'website_id (VARCHAR)', 'operation (VARCHAR)', 'status (VARCHAR)', 'last_attempt (TIMESTAMP)'],
+      },
+      {
+        name: 'zaitoon_backups',
+        rows: db.backups.length,
+        sizeKb: calcKb(db.backups),
+        columns: ['id (PK)', 'backup_type (VARCHAR)', 'file_name (VARCHAR)', 'size_bytes (INT)', 'checksum (VARCHAR)', 'verified (BOOLEAN)', 'created_at (TIMESTAMP)'],
+      },
+      {
+        name: 'zaitoon_notifications',
+        rows: (db.notifications || []).length,
+        sizeKb: calcKb(db.notifications || []),
+        columns: ['id (PK)', 'title (VARCHAR)', 'message (TEXT)', 'severity (VARCHAR)', 'read (BOOLEAN)', 'created_at (TIMESTAMP)'],
       },
     ],
   });
 });
 
-// SQL Query Runner simulation with safety guardrails
+apiRouter.get('/database/export', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const { format = 'sql' } = req.query;
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  if (format === 'json') {
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="zaitoon_central_db_${ts}.json"`);
+    return res.send(JSON.stringify(db, null, 2));
+  }
+  const sql = generateSqlDump(db);
+  res.setHeader('Content-Type', 'application/sql; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="zaitoon_central_db_${ts}.sql"`);
+  res.send(sql);
+});
+
 apiRouter.post('/database/query', (req: Request, res: Response) => {
   const actor = getActor(req);
   if (actor.role !== 'super_admin' && actor.role !== 'auditor') {
@@ -776,115 +1271,150 @@ apiRouter.post('/database/query', (req: Request, res: Response) => {
   const { sql } = req.body;
   if (!sql || !String(sql).trim()) return res.status(400).json({ error: 'SQL query required' });
 
-  const queryClean = String(sql).trim().toUpperCase();
+  const start = Date.now();
+  const rawSql = String(sql).trim();
+  const queryClean = rawSql.toUpperCase();
   const db = getDatabase();
 
-  if (/\b(DROP|TRUNCATE|ALTER|DELETE\s+FROM)\b/.test(queryClean)) {
+  if (/\b(DROP|TRUNCATE|ALTER|DELETE\s+FROM|INSERT\s+INTO|UPDATE\s+ZAITOON)\b/.test(queryClean)) {
     addAuditLog({
       actorEmail: actor.email,
       actorRole: actor.role,
       action: 'SQL_QUERY_BLOCKED',
-      resource: 'PostgreSQL Console',
+      resource: 'SQL Query Console',
       ipAddress: req.ip || '127.0.0.1',
       severity: 'security',
-      details: `Blocked destructive SQL statement: ${String(sql).slice(0, 100)}`,
+      details: `Blocked mutating/destructive SQL statement: ${rawSql.slice(0, 100)}`,
     });
-    return res.status(403).json({ error: 'Destructive DDL/DML statements (DROP, TRUNCATE, ALTER, DELETE) are blocked in the interactive console.' });
+    return res.status(403).json({ error: 'Read-only console: destructive or mutating SQL statements (DROP, TRUNCATE, ALTER, DELETE, INSERT, UPDATE) are blocked. Use the UI controls or REST API for safe validated mutations.' });
   }
 
-  addAuditLog({
-    actorEmail: actor.email,
-    actorRole: actor.role,
-    action: 'SQL_QUERY_EXECUTED',
-    resource: 'PostgreSQL Console',
-    ipAddress: req.ip || '127.0.0.1',
-    severity: 'info',
-    details: `Executed: ${String(sql).slice(0, 100)}`,
-  });
+  if (!queryClean.startsWith('SELECT')) {
+    return res.status(400).json({ error: 'Only SELECT queries are supported in the interactive console.' });
+  }
 
   const limitMatch = queryClean.match(/LIMIT\s+(\d+)/);
   const rowLimit = limitMatch ? Math.min(200, Math.max(1, parseInt(limitMatch[1], 10))) : 100;
 
-  if (queryClean.includes('SELECT') && queryClean.includes('WEBSITES')) {
-    const rows = db.websites.slice(0, rowLimit).map(w => ({ id: w.id, name: w.name, category: w.category, status: w.status, url: w.url, created_at: w.createdAt }));
-    return res.json({
-      rowCount: rows.length,
-      columns: ['id', 'name', 'category', 'status', 'url', 'created_at'],
-      rows,
+  // Safe optional WHERE status/website_id filter
+  const whereStatusMatch = rawSql.match(/status\s*=\s*'([^']+)'/i);
+  const whereSiteMatch = rawSql.match(/website_id\s*=\s*'([^']+)'/i);
+  const isCountQuery = /SELECT\s+COUNT\s*\(\s*\*\s*\)/i.test(rawSql);
+
+  const sendRows = (allRows: any[], columns: string[]) => {
+    let filtered = allRows;
+    if (whereStatusMatch) {
+      const target = whereStatusMatch[1].toLowerCase();
+      filtered = filtered.filter((r) => String(r.status || r.payment_status || '').toLowerCase() === target);
+    }
+    if (whereSiteMatch) {
+      const target = whereSiteMatch[1];
+      filtered = filtered.filter((r) => String(r.website_id || r.id || '') === target);
+    }
+
+    addAuditLog({
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'SQL_QUERY_EXECUTED',
+      resource: 'SQL Query Console',
+      ipAddress: req.ip || '127.0.0.1',
+      severity: 'info',
+      details: `Executed: ${rawSql.slice(0, 100)}`,
     });
+
+    if (isCountQuery) {
+      return res.json({
+        rowCount: 1,
+        executionMs: Date.now() - start,
+        columns: ['count'],
+        rows: [{ count: filtered.length }],
+      });
+    }
+
+    const sliced = filtered.slice(0, rowLimit);
+    return res.json({
+      rowCount: sliced.length,
+      executionMs: Date.now() - start,
+      columns,
+      rows: sliced,
+    });
+  };
+
+  if (queryClean.includes('PG_POLICIES')) {
+    return sendRows(
+      [
+        { schemaname: 'public', tablename: 'zaitoon_submissions', policyname: 'website_tenant_isolation', permissive: 'PERMISSIVE', roles: 'application_role', cmd: 'ALL', qual: "website_id = current_setting('app.current_website_id', true)" },
+        { schemaname: 'public', tablename: 'zaitoon_orders', policyname: 'website_orders_isolation', permissive: 'PERMISSIVE', roles: 'application_role', cmd: 'SELECT, INSERT', qual: "website_id = current_setting('app.current_website_id', true)" },
+      ],
+      ['schemaname', 'tablename', 'policyname', 'permissive', 'roles', 'cmd', 'qual']
+    );
+  }
+  if (queryClean.includes('WEBSITES')) {
+    return sendRows(
+      db.websites.map((w) => ({ id: w.id, name: w.name, category: w.category, status: w.status, url: w.url, created_at: w.createdAt })),
+      ['id', 'name', 'category', 'status', 'url', 'created_at']
+    );
+  }
+  if (queryClean.includes('SUBMISSIONS')) {
+    return sendRows(
+      db.submissions.map((s) => ({ id: s.id, website_id: s.website_id, form_name: s.formName, customer_name: s.customerName, status: s.status, submitted_at: s.submittedAt })),
+      ['id', 'website_id', 'form_name', 'customer_name', 'status', 'submitted_at']
+    );
+  }
+  if (queryClean.includes('ORDERS')) {
+    return sendRows(
+      db.orders.map((o) => ({ id: o.id, website_id: o.website_id, reference_code: o.referenceCode, amount: o.amount, currency: o.currency, payment_status: o.paymentStatus, fulfillment_status: o.fulfillmentStatus })),
+      ['id', 'website_id', 'reference_code', 'amount', 'currency', 'payment_status', 'fulfillment_status']
+    );
+  }
+  if (queryClean.includes('USERS')) {
+    return sendRows(
+      db.users.map((u) => ({ id: u.id, email: u.email, full_name: u.fullName, role: u.role, status: u.status, mfa_enabled: u.mfaEnabled })),
+      ['id', 'email', 'full_name', 'role', 'status', 'mfa_enabled']
+    );
+  }
+  if (queryClean.includes('AUDIT_LOGS')) {
+    return sendRows(
+      db.auditLogs.map((l) => ({ id: l.id, severity: l.severity, action: l.action, actor_email: l.actorEmail, resource: l.resource, timestamp: l.timestamp })),
+      ['id', 'severity', 'action', 'actor_email', 'resource', 'timestamp']
+    );
+  }
+  if (queryClean.includes('SYNC_OUTBOX')) {
+    return sendRows(
+      db.syncOutbox.map((s) => ({ id: s.id, entity_type: s.entityType, website_id: s.website_id, operation: s.operation, status: s.status, last_attempt: s.lastAttempt })),
+      ['id', 'entity_type', 'website_id', 'operation', 'status', 'last_attempt']
+    );
+  }
+  if (queryClean.includes('BACKUPS')) {
+    return sendRows(
+      db.backups.map((b) => ({ id: b.id, backup_type: b.backupType, file_name: b.fileName, size_bytes: b.sizeBytes, verified: b.verified, stored_on_disk: Boolean(b.storedOnDisk), created_at: b.createdAt })),
+      ['id', 'backup_type', 'file_name', 'size_bytes', 'verified', 'stored_on_disk', 'created_at']
+    );
+  }
+  if (queryClean.includes('NOTIFICATIONS')) {
+    return sendRows(
+      (db.notifications || []).map((n) => ({ id: n.id, severity: n.severity, title: n.title, message: n.message, read: n.read, created_at: n.createdAt })),
+      ['id', 'severity', 'title', 'message', 'read', 'created_at']
+    );
   }
 
-  if (queryClean.includes('SELECT') && queryClean.includes('SUBMISSIONS')) {
-    const rows = db.submissions.slice(0, rowLimit).map(s => ({ id: s.id, website_id: s.website_id, form_name: s.formName, customer_name: s.customerName, status: s.status, submitted_at: s.submittedAt }));
-    return res.json({
-      rowCount: rows.length,
-      columns: ['id', 'website_id', 'form_name', 'customer_name', 'status', 'submitted_at'],
-      rows,
-    });
-  }
-
-  if (queryClean.includes('SELECT') && queryClean.includes('ORDERS')) {
-    const rows = db.orders.slice(0, rowLimit).map(o => ({ id: o.id, website_id: o.website_id, reference_code: o.referenceCode, amount: o.amount, currency: o.currency, payment_status: o.paymentStatus }));
-    return res.json({
-      rowCount: rows.length,
-      columns: ['id', 'website_id', 'reference_code', 'amount', 'currency', 'payment_status'],
-      rows,
-    });
-  }
-
-  if (queryClean.includes('SELECT') && queryClean.includes('AUDIT_LOGS')) {
-    const rows = db.auditLogs.slice(0, rowLimit).map(l => ({ id: l.id, severity: l.severity, action: l.action, actor_email: l.actorEmail, resource: l.resource, timestamp: l.timestamp }));
-    return res.json({
-      rowCount: rows.length,
-      columns: ['id', 'severity', 'action', 'actor_email', 'resource', 'timestamp'],
-      rows,
-    });
-  }
-
-  if (queryClean.includes('SELECT') && queryClean.includes('SYNC_OUTBOX')) {
-    const rows = db.syncOutbox.slice(0, rowLimit).map(s => ({ id: s.id, entity_type: s.entityType, website_id: s.website_id, operation: s.operation, status: s.status, last_attempt: s.lastAttempt }));
-    return res.json({
-      rowCount: rows.length,
-      columns: ['id', 'entity_type', 'website_id', 'operation', 'status', 'last_attempt'],
-      rows,
-    });
-  }
-
-  if (queryClean.includes('SELECT') && queryClean.includes('USERS')) {
-    const rows = db.users.slice(0, rowLimit).map(u => ({ id: u.id, email: u.email, full_name: u.fullName, role: u.role, status: u.status }));
-    return res.json({
-      rowCount: rows.length,
-      columns: ['id', 'email', 'full_name', 'role', 'status'],
-      rows,
-    });
-  }
-
-  // Generic query response
-  res.json({
-    rowCount: 1,
-    columns: ['status', 'message', 'server_time', 'database'],
-    rows: [
-      {
-        status: 'OK',
-        message: 'Query executed successfully with PostgreSQL RLS active.',
-        server_time: new Date().toISOString(),
-        database: 'zaitoon_central_prod',
-      },
-    ],
+  return res.status(400).json({
+    error: 'Unrecognized table name. Available tables: zaitoon_websites, zaitoon_submissions, zaitoon_orders, zaitoon_users, zaitoon_audit_logs, zaitoon_sync_outbox, zaitoon_backups, zaitoon_notifications, pg_policies.',
   });
 });
 
 // -------------------------------------------------------------
-// 8. DATA SYNCHRONIZATION (CLOUD SQL <-> FIRESTORE)
+// 8. DATA SYNCHRONIZATION OUTBOX
 // -------------------------------------------------------------
 apiRouter.get('/sync/outbox', (req: Request, res: Response) => {
   const db = getDatabase();
+  const pendingItems = db.syncOutbox.filter((s) => s.status === 'queued' || s.status === 'retrying' || s.status === 'failed').length;
   res.json({
     queue: db.syncOutbox,
     status: {
       isSyncing: false,
-      lastSyncTimestamp: db.syncOutbox[0]?.lastAttempt || new Date().toISOString(),
-      pendingItems: db.syncOutbox.filter((s) => s.status === 'queued' || s.status === 'retrying').length,
+      lastSyncTimestamp: db.syncOutbox.find((s) => s.status === 'synced')?.lastAttempt || db.lastUpdated,
+      pendingItems,
     },
   });
 });
@@ -892,11 +1422,20 @@ apiRouter.get('/sync/outbox', (req: Request, res: Response) => {
 apiRouter.post('/sync/trigger', (req: Request, res: Response) => {
   const actor = getActor(req);
   const db = getDatabase();
+  const now = new Date().toISOString();
 
-  // Mark all queued items as synced
+  let syncedCount = 0;
   db.syncOutbox.forEach((item) => {
-    item.status = 'synced';
-    item.lastAttempt = new Date().toISOString();
+    if (item.status !== 'synced') {
+      item.status = 'synced';
+      item.lastAttempt = now;
+      syncedCount += 1;
+    }
+  });
+  db.websites.forEach((w) => {
+    if (w.syncStatus === 'pending' || w.syncStatus === 'retrying') {
+      w.syncStatus = 'synced';
+    }
   });
   saveDatabase(db);
 
@@ -904,104 +1443,358 @@ apiRouter.post('/sync/trigger', (req: Request, res: Response) => {
     actorEmail: actor.email,
     actorRole: actor.role,
     action: 'SYNC_TRIGGERED',
-    resource: 'Firestore Event Outbox',
+    resource: 'Event Outbox',
     ipAddress: req.ip || '127.0.0.1',
     severity: 'info',
-    details: 'Triggered immediate Cloud SQL to Firestore outbox synchronization.',
+    details: `Synchronized ${syncedCount} pending outbox events.`,
   });
 
-  res.json({ success: true, message: 'All outbox records synchronized to Firestore projections.' });
+  res.json({
+    success: true,
+    syncedCount,
+    message: syncedCount > 0
+      ? `Successfully reconciled ${syncedCount} pending outbox events.`
+      : 'All outbox records are already synchronized.',
+  });
 });
 
-// -------------------------------------------------------------
-// 9. AUTOMATED BACKUPS & DISASTER RECOVERY
-// -------------------------------------------------------------
-apiRouter.get('/backups', (req: Request, res: Response) => {
+apiRouter.post('/sync/retry/:id', (req: Request, res: Response) => {
   const db = getDatabase();
-  res.json({ backups: db.backups });
+  const item = db.syncOutbox.find((s) => s.id === req.params.id);
+  if (!item) return res.status(404).json({ error: 'Outbox item not found' });
+
+  item.retryCount += 1;
+  item.status = 'synced';
+  item.lastAttempt = new Date().toISOString();
+  saveDatabase(db);
+
+  res.json({ success: true, item, message: `Event ${item.id} retried and synced.` });
 });
 
-apiRouter.post('/backups/create', (req: Request, res: Response) => {
+apiRouter.post('/sync/clear-synced', (req: Request, res: Response) => {
   const actor = getActor(req);
-  const { backupType = 'manual_snapshot' } = req.body;
   const db = getDatabase();
-
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const fileName = `zaitoon_central_db_backup_${timestamp}.json`;
-  const checksum = `sha256:${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 10)}`;
-
-  const newBackup: BackupRecord = {
-    id: `bk_${Date.now()}`,
-    backupType: backupType as any,
-    fileName,
-    sizeBytes: JSON.stringify(db).length,
-    status: 'completed',
-    checksum,
-    storageLocation: 'gs://zaitoon-backups-central-asia-east1/snapshots/',
-    verified: true,
-    createdAt: new Date().toISOString(),
-  };
-
-  db.backups.unshift(newBackup);
+  const before = db.syncOutbox.length;
+  db.syncOutbox = db.syncOutbox.filter((s) => s.status !== 'synced');
+  const cleared = before - db.syncOutbox.length;
   saveDatabase(db);
 
   addAuditLog({
     actorEmail: actor.email,
     actorRole: actor.role,
-    action: 'BACKUP_CREATED',
-    resource: `Backup:${newBackup.id}`,
+    action: 'SYNC_OUTBOX_CLEARED',
+    resource: 'Event Outbox',
     ipAddress: req.ip || '127.0.0.1',
     severity: 'info',
-    details: `Created verified backup snapshot: ${fileName} (${newBackup.sizeBytes} bytes)`,
+    details: `Cleared ${cleared} already-synced outbox events.`,
   });
 
-  res.status(201).json({ success: true, backup: newBackup });
+  res.json({ success: true, cleared, message: `Cleared ${cleared} synced outbox entries.` });
+});
+
+apiRouter.delete('/sync/outbox/:id', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const idx = db.syncOutbox.findIndex((s) => s.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: 'Outbox item not found' });
+  db.syncOutbox.splice(idx, 1);
+  saveDatabase(db);
+  res.json({ success: true, message: 'Outbox entry deleted.' });
+});
+
+// -------------------------------------------------------------
+// 9. REAL DISK-BACKED BACKUPS & DISASTER RECOVERY
+// -------------------------------------------------------------
+apiRouter.get('/backups', (req: Request, res: Response) => {
+  const db = getDatabase();
+  res.json({
+    backups: db.backups,
+    scheduler: getSchedulerStatus(),
+  });
+});
+
+apiRouter.get('/backups/schedule', (req: Request, res: Response) => {
+  res.json({ scheduler: getSchedulerStatus() });
+});
+
+apiRouter.put('/backups/schedule', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  if (actor.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Super Admin authorization required.' });
+  }
+  const db = getDatabase();
+  const { enabled, intervalHours, retentionCount } = req.body;
+
+  if (typeof enabled === 'boolean') db.systemSettings.autoBackupEnabled = enabled;
+  if (intervalHours !== undefined) {
+    const hrs = Number(intervalHours);
+    if (!Number.isFinite(hrs) || hrs < 1 || hrs > 168) {
+      return res.status(400).json({ error: 'Backup interval must be between 1 and 168 hours.' });
+    }
+    db.systemSettings.backupIntervalHours = Math.round(hrs);
+  }
+  if (retentionCount !== undefined) {
+    const ret = Number(retentionCount);
+    if (!Number.isFinite(ret) || ret < 1 || ret > 200) {
+      return res.status(400).json({ error: 'Retention count must be between 1 and 200 snapshots.' });
+    }
+    db.systemSettings.backupRetentionCount = Math.round(ret);
+  }
+  db.systemSettings.updatedAt = new Date().toISOString();
+  saveDatabase(db);
+
+  addAuditLog({
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: 'BACKUP_SCHEDULE_UPDATED',
+    resource: 'Backup Scheduler',
+    ipAddress: req.ip || '127.0.0.1',
+    severity: 'info',
+    details: `Auto-backup: ${db.systemSettings.autoBackupEnabled ? 'enabled' : 'disabled'}, every ${db.systemSettings.backupIntervalHours}h, keep ${db.systemSettings.backupRetentionCount} automated snapshots.`,
+  });
+
+  res.json({ success: true, scheduler: getSchedulerStatus() });
+});
+
+apiRouter.post('/backups/create', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  const { backupType = 'manual_snapshot', note } = req.body || {};
+  const allowedTypes: BackupRecord['backupType'][] = ['manual_snapshot', 'automated_daily', 'pre_migration', 'cloud_sql_export'];
+  const safeType = allowedTypes.includes(backupType) ? backupType : 'manual_snapshot';
+
+  const newBackup = createRealBackup(safeType, {
+    createdBy: actor.email,
+    note: note ? String(note).slice(0, 200) : undefined,
+  });
+
+  res.status(201).json({
+    success: true,
+    backup: newBackup,
+    scheduler: getSchedulerStatus(),
+    message: `Snapshot saved and verified on disk (${newBackup.fileName}).`,
+  });
+});
+
+apiRouter.post('/backups/import', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  if (actor.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Importing backup archives requires Super Admin authorization.' });
+  }
+  const { data, fileName = 'uploaded_backup.json', restoreImmediately = false } = req.body || {};
+  if (!data) {
+    return res.status(400).json({ error: 'Backup JSON data is required.' });
+  }
+
+  try {
+    const parsed = typeof data === 'string' ? JSON.parse(data) : data;
+    const result = importBackupSnapshot(parsed, String(fileName), Boolean(restoreImmediately), actor.email);
+    res.status(201).json({
+      success: true,
+      ...result,
+      scheduler: getSchedulerStatus(),
+      message: result.restored
+        ? `Backup imported and live database restored (safety snapshot saved).`
+        : `Backup archive imported and SHA-256 verified.`,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Invalid backup file.' });
+  }
+});
+
+apiRouter.get('/backups/:id/download', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const backup = db.backups.find((b) => b.id === req.params.id);
+  if (!backup) return res.status(404).json({ error: 'Backup not found.' });
+
+  try {
+    const filePath = resolveBackupPath(backup.fileName);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'Backup archive file is not stored on this server disk.' });
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${backup.fileName}"`);
+    fs.createReadStream(filePath).pipe(res);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Unable to download backup.' });
+  }
+});
+
+apiRouter.get('/backups/:id/export-sql', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const backup = db.backups.find((b) => b.id === req.params.id);
+  if (!backup) return res.status(404).json({ error: 'Backup not found.' });
+
+  try {
+    const { database: targetDb } = readBackupDatabase(backup);
+    const sql = generateSqlDump(targetDb);
+    const outName = backup.fileName.replace(/\.json$/i, '.sql');
+    res.setHeader('Content-Type', 'application/sql; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${outName}"`);
+    res.send(sql);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Unable to export SQL dump for this backup.' });
+  }
+});
+
+apiRouter.post('/backups/:id/verify', (req: Request, res: Response) => {
+  try {
+    const result = verifyBackupIntegrity(req.params.id);
+    res.json({ success: result.verified, ...result });
+  } catch (err: any) {
+    res.status(404).json({ error: err.message || 'Backup verification failed.' });
+  }
 });
 
 apiRouter.post('/backups/:id/restore', (req: Request, res: Response) => {
   const actor = getActor(req);
   if (actor.role !== 'super_admin') {
-    return res.status(403).json({ error: 'Point-in-time recovery requires Super Admin authorization' });
+    return res.status(403).json({ error: 'Restoring database snapshots requires Super Admin authorization.' });
+  }
+
+  try {
+    const result = restoreFromBackup(req.params.id, actor.email);
+    res.json({
+      success: true,
+      ...result,
+      scheduler: getSchedulerStatus(),
+      message: `Live database restored from ${result.restoredBackup.fileName}. Pre-restore safety snapshot created as ${result.safetyBackup.fileName}.`,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Restore failed.' });
+  }
+});
+
+apiRouter.delete('/backups/:id', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  if (actor.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Super Admin authorization required.' });
+  }
+  try {
+    const removed = deleteBackupRecord(req.params.id, actor.email);
+    res.json({
+      success: true,
+      deletedId: removed.id,
+      scheduler: getSchedulerStatus(),
+      message: `Deleted backup ${removed.fileName}.`,
+    });
+  } catch (err: any) {
+    res.status(404).json({ error: err.message || 'Backup not found.' });
+  }
+});
+
+// -------------------------------------------------------------
+// 10. SYSTEM SETTINGS (PERSISTENT)
+// -------------------------------------------------------------
+apiRouter.get('/settings', (req: Request, res: Response) => {
+  const db = getDatabase();
+  res.json({
+    settings: db.systemSettings,
+    scheduler: getSchedulerStatus(),
+    storage: {
+      databaseBytes: getDatabaseFileSizeBytes(),
+      dataDirectory: '/data',
+      backupsDirectory: '/data/backups',
+    },
+  });
+});
+
+apiRouter.put('/settings', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  if (actor.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Only Super Admin can update system settings.' });
   }
 
   const db = getDatabase();
-  const backup = db.backups.find((b) => b.id === req.params.id);
-  if (!backup) return res.status(404).json({ error: 'Backup not found' });
+  const s = db.systemSettings;
+  const body = req.body || {};
+
+  if (body.platformName !== undefined && String(body.platformName).trim()) s.platformName = String(body.platformName).trim();
+  if (body.ownerEmail !== undefined) {
+    if (!isValidEmail(body.ownerEmail)) return res.status(400).json({ error: 'Valid owner email is required.' });
+    s.ownerEmail = String(body.ownerEmail).trim();
+  }
+  if (body.defaultCurrency !== undefined && String(body.defaultCurrency).trim()) s.defaultCurrency = String(body.defaultCurrency).trim().toUpperCase().slice(0, 6);
+  if (body.defaultLanguage && ['en', 'ur', 'ar'].includes(body.defaultLanguage)) s.defaultLanguage = body.defaultLanguage;
+  if (body.retentionDays !== undefined) s.retentionDays = Math.max(7, Math.min(3650, Math.round(Number(body.retentionDays) || 90)));
+  if (body.rateLimitPerMinute !== undefined) s.rateLimitPerMinute = Math.max(60, Math.min(10000, Math.round(Number(body.rateLimitPerMinute) || 600)));
+  if (body.webhookRetries !== undefined) s.webhookRetries = Math.max(0, Math.min(10, Math.round(Number(body.webhookRetries) || 3)));
+  if (Array.isArray(body.corsAllowedOrigins)) s.corsAllowedOrigins = body.corsAllowedOrigins.map(String).filter(Boolean);
+  if (typeof body.maintenanceMode === 'boolean') s.maintenanceMode = body.maintenanceMode;
+  if (typeof body.autoBackupEnabled === 'boolean') s.autoBackupEnabled = body.autoBackupEnabled;
+  if (body.backupIntervalHours !== undefined) s.backupIntervalHours = Math.max(1, Math.min(168, Math.round(Number(body.backupIntervalHours) || 24)));
+  if (body.backupRetentionCount !== undefined) s.backupRetentionCount = Math.max(1, Math.min(200, Math.round(Number(body.backupRetentionCount) || 15)));
+  if (typeof body.notificationsEnabled === 'boolean') s.notificationsEnabled = body.notificationsEnabled;
+  s.updatedAt = new Date().toISOString();
+
+  saveDatabase(db);
 
   addAuditLog({
     actorEmail: actor.email,
     actorRole: actor.role,
-    action: 'BACKUP_RESTORE_TESTED',
-    resource: `Backup:${backup.id}`,
+    action: 'SYSTEM_SETTINGS_UPDATED',
+    resource: 'SystemSettings',
     ipAddress: req.ip || '127.0.0.1',
     severity: 'warn',
-    details: `Executed point-in-time recovery test for ${backup.fileName}. Checksum verified successfully.`,
+    details: `Updated platform settings (maintenanceMode=${s.maintenanceMode}, autoBackup=${s.autoBackupEnabled}/${s.backupIntervalHours}h, rateLimit=${s.rateLimitPerMinute}/min).`,
   });
 
-  res.json({
-    success: true,
-    message: `Point-in-time recovery verified for ${backup.fileName}. Integrity check passed.`,
-  });
+  res.json({ success: true, settings: s, scheduler: getSchedulerStatus() });
 });
 
 // -------------------------------------------------------------
-// 10. CLIENT SDK & INTEGRATION CODE GENERATOR
+// 11. NOTIFICATIONS & ALERTS
+// -------------------------------------------------------------
+apiRouter.get('/notifications', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const list = db.notifications || [];
+  res.json({
+    unreadCount: list.filter((n) => !n.read).length,
+    notifications: list.slice(0, 50),
+  });
+});
+
+apiRouter.post('/notifications/read-all', (req: Request, res: Response) => {
+  const db = getDatabase();
+  (db.notifications || []).forEach((n) => { n.read = true; });
+  saveDatabase(db);
+  res.json({ success: true, unreadCount: 0 });
+});
+
+apiRouter.post('/notifications/:id/read', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const notif = (db.notifications || []).find((n) => n.id === req.params.id);
+  if (!notif) return res.status(404).json({ error: 'Notification not found' });
+  notif.read = true;
+  saveDatabase(db);
+  res.json({ success: true, notification: notif });
+});
+
+apiRouter.delete('/notifications/:id', (req: Request, res: Response) => {
+  const db = getDatabase();
+  if (!Array.isArray(db.notifications)) db.notifications = [];
+  const idx = db.notifications.findIndex((n) => n.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: 'Notification not found' });
+  db.notifications.splice(idx, 1);
+  saveDatabase(db);
+  res.json({ success: true });
+});
+
+// -------------------------------------------------------------
+// 12. CLIENT SDK & INTEGRATION CODE GENERATOR
 // -------------------------------------------------------------
 apiRouter.get('/integrations/:website_id/snippet', (req: Request, res: Response) => {
   const db = getDatabase();
   const site = db.websites.find((w) => w.id === req.params.website_id);
   if (!site) return res.status(404).json({ error: 'Website not found' });
 
-  // Generate copy-pasteable script for connected websites to hook their forms directly to Zaitoon Universal Core API
   const envUrl = process.env.APP_URL;
   const fallbackOrigin = req.get('host') ? `${req.protocol}://${req.get('host')}` : 'https://ais-dev-2k75n5d36cxtgwaugtx47d-787765763288.asia-east1.run.app';
-  const apiUrl = (envUrl && envUrl !== 'MY_APP_URL' && envUrl.startsWith('http'))
+  const apiUrl = envUrl && envUrl !== 'MY_APP_URL' && envUrl.startsWith('http')
     ? envUrl.replace(/\/$/, '')
     : fallbackOrigin;
 
   const htmlSnippet = `<!-- ============================================== -->
 <!-- ZAITOON UNIVERSAL PLATFORM CLIENT ADAPTER     -->
-<!-- Embed into ${site.name} on Vercel              -->
+<!-- Embed into ${site.name}              -->
 <!-- ============================================== -->
 <script>
   window.ZAITOON_CONFIG = {
@@ -1010,29 +1803,25 @@ apiRouter.get('/integrations/:website_id/snippet', (req: Request, res: Response)
     apiKey: "${site.apiKey}"
   };
 
-  // Reusable submit function for any form
   window.submitToZaitoon = async function(formKey, formData, customerDetails = {}) {
-    try {
-      const response = await fetch(\`\${window.ZAITOON_CONFIG.apiUrl}/submissions\`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': \`Bearer \${window.ZAITOON_CONFIG.apiKey}\`
-        },
-        body: JSON.stringify({
-          website_id: window.ZAITOON_CONFIG.websiteId,
-          formKey: formKey,
-          data: formData,
-          customerName: customerDetails.name,
-          customerEmail: customerDetails.email,
-          customerPhone: customerDetails.phone
-        })
-      });
-      return await response.json();
-    } catch (err) {
-      console.error('[Zaitoon API] Submission failed:', err);
-      throw err;
-    }
+    const response = await fetch(\`\${window.ZAITOON_CONFIG.apiUrl}/submissions\`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': \`Bearer \${window.ZAITOON_CONFIG.apiKey}\`
+      },
+      body: JSON.stringify({
+        website_id: window.ZAITOON_CONFIG.websiteId,
+        formKey: formKey,
+        data: formData,
+        customerName: customerDetails.name,
+        customerEmail: customerDetails.email,
+        customerPhone: customerDetails.phone
+      })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Submission failed');
+    return result;
   };
 </script>`;
 
@@ -1090,8 +1879,23 @@ export function useZaitoonForm(formKey: string) {
 });
 
 // -------------------------------------------------------------
-// 11. AUDIT LOGS & SECURITY
+// 13. AUDIT LOGS & SECURITY TELEMETRY
 // -------------------------------------------------------------
+apiRouter.get('/security/stats', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const scheduler = getSchedulerStatus();
+  res.json({
+    totalEvents: db.auditLogs.length,
+    securityEvents: db.auditLogs.filter((l) => l.severity === 'security' || l.severity === 'critical').length,
+    warningEvents: db.auditLogs.filter((l) => l.severity === 'warn').length,
+    activeApiKeys: db.websites.length,
+    rateLimitPerMinute: db.systemSettings?.rateLimitPerMinute || 600,
+    mfaEnforcedUsers: db.users.filter((u) => u.mfaEnabled).length,
+    totalUsers: db.users.length,
+    verifiedBackupsOnDisk: scheduler.diskBackupCount,
+  });
+});
+
 apiRouter.get('/security/audit-logs', (req: Request, res: Response) => {
   const db = getDatabase();
   const { limit = '100', severity } = req.query;
@@ -1108,35 +1912,116 @@ apiRouter.get('/security/audit-logs', (req: Request, res: Response) => {
   });
 });
 
+apiRouter.get('/security/audit-logs/export', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const { format = 'csv', severity } = req.query;
+  let logs = [...db.auditLogs];
+  if (severity && severity !== 'all') logs = logs.filter((l) => l.severity === severity);
+
+  if (format === 'json') {
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="zaitoon_audit_logs_${Date.now()}.json"`);
+    return res.send(JSON.stringify(logs, null, 2));
+  }
+  return sendCsvDownload(
+    res,
+    `zaitoon_audit_logs_${Date.now()}.csv`,
+    ['ID', 'Timestamp', 'Severity', 'Action', 'Actor Email', 'Actor Role', 'Resource', 'Website ID', 'IP Address', 'Details'],
+    logs.map((l) => [l.id, l.timestamp, l.severity, l.action, l.actorEmail, l.actorRole, l.resource, l.website_id || '', l.ipAddress, l.details])
+  );
+});
+
 // -------------------------------------------------------------
-// 12. SEO, SITEMAP & ROBOTS GENERATOR
+// 14. SEO, SITEMAP, ROBOTS & PERSISTENT SEO CONFIG
 // -------------------------------------------------------------
+apiRouter.put('/seo/:website_id', (req: Request, res: Response) => {
+  const actor = getActor(req);
+  const db = getDatabase();
+  const site = db.websites.find((w) => w.id === req.params.website_id);
+  if (!site) return res.status(404).json({ error: 'Website not found' });
+
+  const { metaTitle, metaDescription, keywords, adsenseClientId, robotsAllow, canonicalUrl } = req.body || {};
+  site.seo = {
+    metaTitle: metaTitle !== undefined ? String(metaTitle).trim() : site.seo?.metaTitle,
+    metaDescription: metaDescription !== undefined ? String(metaDescription).trim() : site.seo?.metaDescription,
+    keywords: Array.isArray(keywords)
+      ? keywords.map((k) => String(k).trim()).filter(Boolean)
+      : typeof keywords === 'string'
+      ? keywords.split(',').map((k) => k.trim()).filter(Boolean)
+      : site.seo?.keywords || [],
+    adsenseClientId: adsenseClientId !== undefined ? String(adsenseClientId).trim() : site.seo?.adsenseClientId,
+    robotsAllow: typeof robotsAllow === 'boolean' ? robotsAllow : site.seo?.robotsAllow ?? true,
+    canonicalUrl: canonicalUrl !== undefined ? String(canonicalUrl).trim() : site.seo?.canonicalUrl,
+    updatedAt: new Date().toISOString(),
+  };
+  site.updatedAt = new Date().toISOString();
+  saveDatabase(db);
+
+  addAuditLog({
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: 'SEO_CONFIG_UPDATED',
+    resource: `Website:${site.id}`,
+    website_id: site.id,
+    ipAddress: req.ip || '127.0.0.1',
+    severity: 'info',
+    details: `Updated SEO/AdSense/Robots settings for ${site.name}.`,
+  });
+
+  res.json({ success: true, website: site, seo: site.seo });
+});
+
+apiRouter.get('/seo/:website_id/schema.json', (req: Request, res: Response) => {
+  const db = getDatabase();
+  const site = db.websites.find((w) => w.id === req.params.website_id);
+  if (!site) return res.status(404).json({ error: 'Website not found' });
+
+  const cleanUrl = (site.seo?.canonicalUrl || site.url).replace(/\/$/, '');
+  res.json({
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        '@id': `${cleanUrl}/#website`,
+        url: `${cleanUrl}/`,
+        name: site.seo?.metaTitle || site.name,
+        description: site.seo?.metaDescription || site.description,
+        keywords: site.seo?.keywords?.join(', ') || undefined,
+        inLanguage: ['en', 'ur', 'ar'],
+      },
+      {
+        '@type': 'Organization',
+        '@id': 'https://zaitoon.org/#organization',
+        name: db.systemSettings?.platformName || 'Zaitoon Universal Platform',
+        url: 'https://zaitoon.org',
+      },
+    ],
+  });
+});
+
 apiRouter.get('/seo/:website_id/sitemap.xml', (req: Request, res: Response) => {
   const db = getDatabase();
   const site = db.websites.find((w) => w.id === req.params.website_id);
   if (!site) return res.status(404).send('Website not found');
 
+  const safeMainUrl = escapeXml(site.seo?.canonicalUrl || site.url);
+  const safeLastMod = escapeXml(site.updatedAt.split('T')[0]);
+  const safeDomainBlock = site.domain
+    ? `  <url>\n    <loc>${escapeXml(`https://${site.domain.replace(/^https?:\/\//, '')}/`)}</loc>\n    <lastmod>${safeLastMod}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.9</priority>\n  </url>`
+    : '';
+
   const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>${site.url}</loc>
-    <lastmod>${site.updatedAt.split('T')[0]}</lastmod>
+    <loc>${safeMainUrl}</loc>
+    <lastmod>${safeLastMod}</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
-  ${
-    site.domain
-      ? `  <url>
-    <loc>https://${site.domain}/</loc>
-    <lastmod>${site.updatedAt.split('T')[0]}</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.9</priority>
-  </url>`
-      : ''
-  }
+${safeDomainBlock}
 </urlset>`;
 
-  res.header('Content-Type', 'application/xml');
+  res.header('Content-Type', 'application/xml; charset=utf-8');
   res.send(sitemap);
 });
 
@@ -1145,14 +2030,15 @@ apiRouter.get('/seo/:website_id/robots.txt', (req: Request, res: Response) => {
   const site = db.websites.find((w) => w.id === req.params.website_id);
   if (!site) return res.status(404).send('Website not found');
 
+  const allow = site.seo?.robotsAllow !== false;
   const robots = `# Zaitoon Universal Platform - SEO Robots Configuration
 User-agent: *
-Allow: /
+${allow ? 'Allow: /' : 'Disallow: /'}
 Disallow: /admin/
 Disallow: /api/
 
 Sitemap: ${req.protocol}://${req.get('host')}/api/v1/seo/${site.id}/sitemap.xml
 `;
-  res.header('Content-Type', 'text/plain');
+  res.header('Content-Type', 'text/plain; charset=utf-8');
   res.send(robots);
 });

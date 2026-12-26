@@ -4,6 +4,10 @@ import {
   Search,
   Eye,
   PlusCircle,
+  Trash2,
+  Download,
+  FileSpreadsheet,
+  Save,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
 import { OrderBooking, Website } from '../types.js';
@@ -14,6 +18,8 @@ interface OrdersViewProps {
   websites: Website[];
   selectedWebsiteId: string;
   onCreateOrder: (order: Partial<OrderBooking>) => Promise<void>;
+  onUpdateOrder: (id: string, order: Partial<OrderBooking>) => Promise<void>;
+  onDeleteOrder: (id: string) => Promise<void>;
 }
 
 export const OrdersView: React.FC<OrdersViewProps> = ({
@@ -22,12 +28,18 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   websites,
   selectedWebsiteId,
   onCreateOrder,
+  onUpdateOrder,
+  onDeleteOrder,
 }) => {
   const t = translations[currentLang];
   const [siteFilter, setSiteFilter] = useState<string>(selectedWebsiteId);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
   const [inspectOrder, setInspectOrder] = useState<OrderBooking | null>(null);
+  const [pendingDeleteOrder, setPendingDeleteOrder] = useState<OrderBooking | null>(null);
+  const [editPaymentStatus, setEditPaymentStatus] = useState<OrderBooking['paymentStatus']>('paid');
+  const [editFulfillmentStatus, setEditFulfillmentStatus] = useState<OrderBooking['fulfillmentStatus']>('confirmed');
+  const [isUpdatingOrder, setIsUpdatingOrder] = useState(false);
 
   // Create order modal state
   const [isNewOrderOpen, setIsNewOrderOpen] = useState(false);
@@ -111,13 +123,29 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="bg-[#18261A] border border-[#2A3E2D] px-4 py-2 rounded-xl text-xs flex items-center gap-3">
-            <span className="text-neutral-400">Filtered Volume:</span>
-            <span className="font-extrabold text-[#D4AF37] text-base">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="bg-[#18261A] border border-[#2A3E2D] px-4 py-2 rounded-xl text-xs flex items-center gap-2">
+            <span className="text-neutral-400">Volume:</span>
+            <span className="font-extrabold text-[#D4AF37] text-sm">
               PKR {totalAmount.toLocaleString()}
             </span>
           </div>
+
+          <a
+            href={`/api/v1/orders/export?format=csv&website_id=${encodeURIComponent(siteFilter)}`}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#223625] hover:bg-[#2B4530] border border-[#335338] text-neutral-200 text-xs font-semibold"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+            <span>CSV</span>
+          </a>
+
+          <a
+            href={`/api/v1/orders/export?format=json&website_id=${encodeURIComponent(siteFilter)}`}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#223625] hover:bg-[#2B4530] border border-[#335338] text-neutral-200 text-xs font-semibold"
+          >
+            <Download className="w-3.5 h-3.5 text-cyan-400" />
+            <span>JSON</span>
+          </a>
 
           <button
             onClick={() => {
@@ -245,13 +273,27 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                         </span>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right">
-                        <button
-                          onClick={() => setInspectOrder(ord)}
-                          className="p-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] transition-colors cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                        </button>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() => {
+                              setInspectOrder(ord);
+                              setEditPaymentStatus(ord.paymentStatus);
+                              setEditFulfillmentStatus(ord.fulfillmentStatus);
+                            }}
+                            className="p-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] transition-colors cursor-pointer"
+                            title="Inspect & Edit Order"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => setPendingDeleteOrder(ord)}
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            title="Delete Order"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -293,6 +335,37 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">Payment Status</label>
+                  <select
+                    value={editPaymentStatus}
+                    onChange={(e) => setEditPaymentStatus(e.target.value as OrderBooking['paymentStatus'])}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  >
+                    <option value="paid">Paid</option>
+                    <option value="advance_paid">Advance Paid</option>
+                    <option value="escrow">Escrow</option>
+                    <option value="pending">Pending</option>
+                    <option value="refunded">Refunded</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">Fulfillment Status</label>
+                  <select
+                    value={editFulfillmentStatus}
+                    onChange={(e) => setEditFulfillmentStatus(e.target.value as OrderBooking['fulfillmentStatus'])}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  >
+                    <option value="confirmed">Confirmed</option>
+                    <option value="processing">Processing</option>
+                    <option value="scheduled">Scheduled</option>
+                    <option value="delivered">Delivered</option>
+                    <option value="cancelled">Cancelled</option>
+                  </select>
+                </div>
+              </div>
+
               <div>
                 <span className="text-[10px] text-neutral-400 uppercase mb-1 block">Transaction Details & Metadata</span>
                 <pre className="bg-[#0E150F] border border-[#243526] p-3 rounded-xl text-[11px] font-mono text-emerald-300 overflow-x-auto">
@@ -301,12 +374,61 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               </div>
             </div>
 
-            <div className="flex justify-end pt-3 border-t border-[#2C412F]">
+            <div className="flex items-center justify-between pt-3 border-t border-[#2C412F]">
               <button
                 onClick={() => setInspectOrder(null)}
-                className="px-4 py-2 rounded-xl bg-[#223625] text-neutral-300 hover:text-white"
+                className="px-4 py-2 rounded-xl bg-[#223625] text-neutral-300 hover:text-white cursor-pointer"
               >
                 Close
+              </button>
+              <button
+                disabled={isUpdatingOrder}
+                onClick={async () => {
+                  setIsUpdatingOrder(true);
+                  try {
+                    await onUpdateOrder(inspectOrder.id, {
+                      paymentStatus: editPaymentStatus,
+                      fulfillmentStatus: editFulfillmentStatus,
+                    });
+                    setInspectOrder(null);
+                  } finally {
+                    setIsUpdatingOrder(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isUpdatingOrder ? 'Saving...' : 'Save Status'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Order Confirmation Modal */}
+      {pendingDeleteOrder && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#18261A] border border-rose-500/40 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs">
+            <h3 className="text-base font-bold text-rose-300">Delete Order Record?</h3>
+            <p className="text-neutral-300">
+              Permanently delete <strong className="text-white">{pendingDeleteOrder.referenceCode}</strong> ({pendingDeleteOrder.title})?
+            </p>
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                onClick={() => setPendingDeleteOrder(null)}
+                className="px-4 py-2 text-neutral-400 hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  const id = pendingDeleteOrder.id;
+                  setPendingDeleteOrder(null);
+                  await onDeleteOrder(id);
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+              >
+                Delete
               </button>
             </div>
           </div>

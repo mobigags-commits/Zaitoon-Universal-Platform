@@ -1,6 +1,6 @@
 {
   "version": "1.0.0-enterprise",
-  "lastUpdated": "2026-12-12T08:29:49.602Z",
+  "lastUpdated": "2026-12-26T08:34:01.702Z",
   "websites": [
     {
       "id": "site_quran_academy",
@@ -763,6 +763,174 @@
   ],
   "auditLogs": [
     {
+      "id": "log_1798274041702_993976",
+      "timestamp": "2026-12-26T08:34:01.702Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "SQL_QUERY_BLOCKED",
+      "resource": "SQL Query Console",
+      "ipAddress": "127.0.0.1",
+      "severity": "security",
+      "details": "Blocked mutating/destructive SQL statement: DELETE FROM zaitoon_websites;"
+    },
+    {
+      "id": "log_1798274041699_ee115f",
+      "timestamp": "2026-12-26T08:34:01.700Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "SQL_QUERY_EXECUTED",
+      "resource": "SQL Query Console",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Executed: SELECT COUNT(*) FROM zaitoon_backups;"
+    },
+    {
+      "id": "log_1798274041666_ce338d",
+      "timestamp": "2026-12-26T08:34:01.666Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "SYSTEM_SETTINGS_UPDATED",
+      "resource": "SystemSettings",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Updated platform settings (maintenanceMode=false, autoBackup=true/24h, rateLimit=600/min)."
+    },
+    {
+      "id": "log_1798274041658_c08e51",
+      "timestamp": "2026-12-26T08:34:01.658Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "USER_DELETED",
+      "resource": "User:usr_1798274041646",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Removed user e2e-temp@zaitoon.test from directory."
+    },
+    {
+      "id": "log_1798274041652_7db607",
+      "timestamp": "2026-12-26T08:34:01.652Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "USER_UPDATED",
+      "resource": "User:usr_1798274041646",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Updated permissions for e2e-temp@zaitoon.test (role: auditor, status: active, MFA: true)"
+    },
+    {
+      "id": "log_1798274041647_c2379d",
+      "timestamp": "2026-12-26T08:34:01.647Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "USER_CREATED",
+      "resource": "User:usr_1798274041646",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Created user Temp Auditor (e2e-temp@zaitoon.test) with role auditor"
+    },
+    {
+      "id": "log_1798274041638_c03b82",
+      "timestamp": "2026-12-26T08:34:01.638Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "ORDER_DELETED",
+      "resource": "Order:ord_1798274041628_dxc5",
+      "website_id": "site_quran_academy",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Deleted order ZTN-650259 (500 PKR)."
+    },
+    {
+      "id": "log_1798274041634_653ae8",
+      "timestamp": "2026-12-26T08:34:01.634Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "ORDER_UPDATED",
+      "resource": "Order:ord_1798274041628_dxc5",
+      "website_id": "site_quran_academy",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Updated ZTN-650259: payment=paid, fulfillment=delivered."
+    },
+    {
+      "id": "log_1798274041629_df9439",
+      "timestamp": "2026-12-26T08:34:01.629Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "ORDER_CREATED",
+      "resource": "Order:ord_1798274041628_dxc5",
+      "website_id": "site_quran_academy",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "New order/booking created: ZTN-650259 for 500 PKR"
+    },
+    {
+      "id": "log_1798274041619_dd99e0",
+      "timestamp": "2026-12-26T08:34:01.619Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "BACKUP_DELETED",
+      "resource": "Backup:bk_imp_1798274041606_504402",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Deleted backup snapshot zaitoon_imported_test_archive_2026-12-26T08-34-01-605Z_504402.json."
+    },
+    {
+      "id": "log_1798274041613_51789b",
+      "timestamp": "2026-12-26T08:34:01.613Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "BACKUP_DELETED",
+      "resource": "Backup:bk_1798274016661_67d63a",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Deleted backup snapshot zaitoon_manual_snapshot_2026-12-26T08-33-36-660Z_67d63a.json."
+    },
+    {
+      "id": "log_1798274041607_93cfed",
+      "timestamp": "2026-12-26T08:34:01.607Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "BACKUP_IMPORTED",
+      "resource": "Backup:bk_imp_1798274041606_504402",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Imported backup archive zaitoon_imported_test_archive_2026-12-26T08-34-01-605Z_504402.json (35361 bytes)."
+    },
+    {
+      "id": "log_1798274041586_72f8a1",
+      "timestamp": "2026-12-26T08:34:01.586Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "BACKUP_SCHEDULE_UPDATED",
+      "resource": "Backup Scheduler",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Auto-backup: enabled, every 24h, keep 15 automated snapshots."
+    },
+    {
+      "id": "log_1798274041580_405468",
+      "timestamp": "2026-12-26T08:34:01.580Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "BACKUP_SCHEDULE_UPDATED",
+      "resource": "Backup Scheduler",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Auto-backup: enabled, every 12h, keep 15 automated snapshots."
+    },
+    {
+      "id": "log_1798274016661_50b26b",
+      "timestamp": "2026-12-26T08:33:36.661Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "BACKUP_CREATED",
+      "resource": "Backup:bk_1798274016661_67d63a",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Saved real disk snapshot zaitoon_manual_snapshot_2026-12-26T08-33-36-660Z_67d63a.json (35359 bytes, sha256:feac1732a7b4357...)"
+    },
+    {
       "id": "log_1797064189602_y2v8b",
       "timestamp": "2026-12-12T08:29:49.602Z",
       "actorEmail": "mobigags@gmail.com",
@@ -847,6 +1015,76 @@
   ],
   "syncOutbox": [
     {
+      "id": "sync_1798274041652_c5abac",
+      "entityType": "user",
+      "entityId": "usr_1798274041646",
+      "website_id": "*",
+      "operation": "UPDATE",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-26T08:34:01.652Z",
+      "payload": {
+        "role": "auditor",
+        "status": "active"
+      }
+    },
+    {
+      "id": "sync_1798274041647_091159",
+      "entityType": "user",
+      "entityId": "usr_1798274041646",
+      "website_id": "*",
+      "operation": "INSERT",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-26T08:34:01.647Z",
+      "payload": {
+        "email": "e2e-temp@zaitoon.test",
+        "role": "auditor"
+      }
+    },
+    {
+      "id": "sync_1798274041638_2b90bf",
+      "entityType": "order",
+      "entityId": "ord_1798274041628_dxc5",
+      "website_id": "site_quran_academy",
+      "operation": "DELETE",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-26T08:34:01.638Z",
+      "payload": {
+        "id": "ord_1798274041628_dxc5"
+      }
+    },
+    {
+      "id": "sync_1798274041634_7977c9",
+      "entityType": "order",
+      "entityId": "ord_1798274041628_dxc5",
+      "website_id": "site_quran_academy",
+      "operation": "UPDATE",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-26T08:34:01.635Z",
+      "payload": {
+        "paymentStatus": "paid",
+        "fulfillmentStatus": "delivered"
+      }
+    },
+    {
+      "id": "sync_1798274041630_934f6c",
+      "entityType": "order",
+      "entityId": "ord_1798274041628_dxc5",
+      "website_id": "site_quran_academy",
+      "operation": "INSERT",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-26T08:34:01.630Z",
+      "payload": {
+        "referenceCode": "ZTN-650259",
+        "amount": 500,
+        "paymentStatus": "pending"
+      }
+    },
+    {
       "id": "sync_1794092204432_zt7b",
       "entityType": "submission",
       "entityId": "sub_1794092204431_lofu",
@@ -878,6 +1116,28 @@
   ],
   "backups": [
     {
+      "id": "bk_1798274005978_65567c",
+      "backupType": "automated_daily",
+      "fileName": "zaitoon_automated_daily_2026-12-26T08-33-25-977Z_65567c.json",
+      "sizeBytes": 34487,
+      "status": "completed",
+      "checksum": "sha256:2ab0323c745407796bb346193fa4f1e07d5a6a0486fa415c165d064e3610b9dd",
+      "storageLocation": "local:/data/backups/zaitoon_automated_daily_2026-12-26T08-33-25-977Z_65567c.json",
+      "verified": true,
+      "storedOnDisk": true,
+      "note": "Initial verified full-platform backup archive stored on disk.",
+      "createdBy": "system-bootstrap",
+      "tableCounts": {
+        "websites": 11,
+        "users": 4,
+        "submissions": 6,
+        "orders": 3,
+        "auditLogs": 7,
+        "syncOutbox": 2
+      },
+      "createdAt": "2026-12-26T08:33:25.977Z"
+    },
+    {
       "id": "bk_cloudsql_auto_001",
       "backupType": "cloud_sql_export",
       "fileName": "zaitoon_postgres_backup_20261107_000000.sql.gz",
@@ -899,5 +1159,42 @@
       "verified": true,
       "createdAt": "2026-11-06T00:00:00.000Z"
     }
-  ]
+  ],
+  "notifications": [
+    {
+      "id": "notif_1798274016662_f35e99",
+      "read": false,
+      "createdAt": "2026-12-26T08:33:36.662Z",
+      "title": "Backup Snapshot Created",
+      "message": "zaitoon_manual_snapshot_2026-12-26T08-33-36-660Z_67d63a.json (34.5 KB) verified with SHA-256.",
+      "severity": "success"
+    },
+    {
+      "id": "notif_init_1798274005975",
+      "title": "Central Backend & Backup Engine Ready",
+      "message": "All platform modules are connected to atomic disk persistence with SHA-256 verified snapshots.",
+      "severity": "success",
+      "read": false,
+      "createdAt": "2026-12-26T08:33:25.975Z"
+    }
+  ],
+  "systemSettings": {
+    "platformName": "Zaitoon Universal Platform",
+    "ownerEmail": "mobigags@gmail.com",
+    "defaultCurrency": "PKR",
+    "defaultLanguage": "en",
+    "retentionDays": 90,
+    "rateLimitPerMinute": 600,
+    "corsAllowedOrigins": [
+      "*"
+    ],
+    "maintenanceMode": false,
+    "autoBackupEnabled": true,
+    "backupIntervalHours": 24,
+    "backupRetentionCount": 15,
+    "webhookRetries": 3,
+    "notificationsEnabled": true,
+    "updatedAt": "2026-12-26T08:34:01.665Z",
+    "lastAutoBackupAt": "2026-12-26T08:33:25.977Z"
+  }
 }

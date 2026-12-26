@@ -16,7 +16,7 @@ import { SeoCenterView } from './components/SeoCenterView.js';
 import { SettingsView } from './components/SettingsView.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { Language, isRTL } from './i18n.js';
-import { Website, FormSubmission, OrderBooking, User, DashboardMetrics, AuditLog } from './types.js';
+import { Website, FormSubmission, OrderBooking, User, DashboardMetrics, AuditLog, SystemSettings } from './types.js';
 import { api } from './api.js';
 import { AlertTriangle, RotateCw, Loader2 } from 'lucide-react';
 
@@ -107,6 +107,36 @@ export default function App() {
     }
   };
 
+  // Handler: Ping single website
+  const handlePingWebsite = async (id: string) => {
+    try {
+      const res = await api.pingWebsite(id);
+      const status = res.result?.status || res.website?.health?.status || 'checked';
+      const httpCode = res.result?.httpStatus ? ` (HTTP ${res.result.httpStatus})` : '';
+      showToast(`${res.website?.name || id}: ${status}${httpCode}`, status === 'healthy' ? 'success' : 'error');
+      await refreshData();
+    } catch (err: any) {
+      showToast(`Ping failed: ${err.message}`, 'error');
+      throw err;
+    }
+  };
+
+  // Handler: Test webhook for a website
+  const handleTestWebhook = async (id: string) => {
+    try {
+      const res = await api.testWebhook(id);
+      if (res.success) {
+        showToast(res.message || `Webhook responded (HTTP ${res.httpStatus || 200}).`);
+      } else {
+        showToast(res.error || 'Webhook delivery failed.', 'error');
+      }
+      return res;
+    } catch (err: any) {
+      showToast(`Webhook test failed: ${err.message}`, 'error');
+      throw err;
+    }
+  };
+
   // Handler: Add Website
   const handleAddWebsite = async (data: any) => {
     try {
@@ -142,12 +172,12 @@ export default function App() {
     }
   };
 
-  // Handler: Delete Website (Safeguarded)
+  // Handler: Delete Website (Safeguarded with automatic pre-delete backup)
   const handleDeleteWebsite = async (id: string) => {
     try {
-      await api.deleteWebsite(id);
+      const res = await api.deleteWebsite(id);
       if (selectedWebsiteId === id) setSelectedWebsiteId('all');
-      showToast('Website deregistered. Historical records safeguarded.');
+      showToast(res.safetyBackupId ? 'Website removed. Safety snapshot created.' : 'Website deregistered. Historical records safeguarded.');
       await refreshData();
     } catch (err: any) {
       showToast(`Error: ${err.message}`, 'error');
@@ -162,6 +192,33 @@ export default function App() {
       await refreshData();
     } catch (err: any) {
       showToast(`Error: ${err.message}`, 'error');
+    }
+  };
+
+  // Handler: Update Submission details / notes
+  const handleUpdateSubmission = async (
+    id: string,
+    data: Partial<Pick<FormSubmission, 'notes' | 'status' | 'customerName' | 'customerEmail' | 'customerPhone'>>
+  ) => {
+    try {
+      await api.updateSubmission(id, data);
+      showToast('Submission notes & details saved.');
+      await refreshData();
+    } catch (err: any) {
+      showToast(`Error: ${err.message}`, 'error');
+      throw err;
+    }
+  };
+
+  // Handler: Bulk update submission statuses
+  const handleBulkUpdateSubmissions = async (ids: string[], status: string) => {
+    try {
+      const res = await api.bulkUpdateSubmissionStatus(ids, status);
+      showToast(`Updated ${res.updated} submission(s) to ${status}.`);
+      await refreshData();
+    } catch (err: any) {
+      showToast(`Bulk update failed: ${err.message}`, 'error');
+      throw err;
     }
   };
 
@@ -180,7 +237,7 @@ export default function App() {
   const handleCreateSubmission = async (data: any) => {
     try {
       await api.createSubmission(data);
-      showToast('Form submission persisted to PostgreSQL.');
+      showToast('Form submission persisted to central database.');
       await refreshData();
     } catch (err: any) {
       showToast(`Error: ${err.message}`, 'error');
@@ -197,6 +254,29 @@ export default function App() {
     } catch (err: any) {
       showToast(`Error: ${err.message}`, 'error');
       throw err;
+    }
+  };
+
+  // Handler: Update Order
+  const handleUpdateOrder = async (id: string, orderData: Partial<OrderBooking>) => {
+    try {
+      await api.updateOrder(id, orderData);
+      showToast('Order status & details updated.');
+      await refreshData();
+    } catch (err: any) {
+      showToast(`Error: ${err.message}`, 'error');
+      throw err;
+    }
+  };
+
+  // Handler: Delete Order
+  const handleDeleteOrder = async (id: string) => {
+    try {
+      await api.deleteOrder(id);
+      showToast('Order removed from ledger.');
+      await refreshData();
+    } catch (err: any) {
+      showToast(`Error: ${err.message}`, 'error');
     }
   };
 
@@ -224,15 +304,31 @@ export default function App() {
     }
   };
 
+  // Handler: Delete User
+  const handleDeleteUser = async (id: string) => {
+    try {
+      await api.deleteUser(id);
+      showToast('User account deleted.');
+      await refreshData();
+    } catch (err: any) {
+      showToast(`Error: ${err.message}`, 'error');
+    }
+  };
+
   // Handler: Trigger Outbox Sync
   const handleTriggerSync = async () => {
     try {
       await api.triggerSync();
-      showToast('All outbox records synchronized to Cloud Firestore.');
+      showToast('All outbox records synchronized.');
       await refreshData();
     } catch (err: any) {
       showToast(`Sync Error: ${err.message}`, 'error');
     }
+  };
+
+  const handleSettingsSaved = (_settings: SystemSettings) => {
+    showToast('Platform settings saved permanently.');
+    refreshData();
   };
 
   return (
@@ -268,6 +364,7 @@ export default function App() {
           isPinging={isPinging}
           activeTab={activeTab}
           onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
+          unreadNotifications={metrics?.unreadNotifications || 0}
         />
 
         {/* Main Container */}
@@ -309,7 +406,7 @@ export default function App() {
               {loading && websites.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-24 space-y-3 text-neutral-400 text-xs">
                   <Loader2 className="w-8 h-8 animate-spin text-[#D4AF37]" />
-                  <span>Connecting to Zaitoon Core API & PostgreSQL Central Database...</span>
+                  <span>Connecting to Zaitoon Core API & Central Database...</span>
                 </div>
               ) : (
                 <>
@@ -340,6 +437,8 @@ export default function App() {
                       onUpdateWebsite={handleUpdateWebsite}
                       onRegenerateKey={handleRegenerateKey}
                       onDeleteWebsite={handleDeleteWebsite}
+                      onPingWebsite={handlePingWebsite}
+                      onTestWebhook={handleTestWebhook}
                       onSelectWebsiteForSnippet={(siteId) => {
                         setSelectedWebsiteId(siteId);
                         setActiveTab('integrations');
@@ -354,6 +453,8 @@ export default function App() {
                       websites={websites}
                       selectedWebsiteId={selectedWebsiteId}
                       onUpdateStatus={handleUpdateSubmissionStatus}
+                      onUpdateSubmission={handleUpdateSubmission}
+                      onBulkUpdateSubmissions={handleBulkUpdateSubmissions}
                       onDeleteSubmission={handleDeleteSubmission}
                       onCreateSubmission={handleCreateSubmission}
                     />
@@ -366,6 +467,8 @@ export default function App() {
                       websites={websites}
                       selectedWebsiteId={selectedWebsiteId}
                       onCreateOrder={handleCreateOrder}
+                      onUpdateOrder={handleUpdateOrder}
+                      onDeleteOrder={handleDeleteOrder}
                     />
                   )}
 
@@ -384,6 +487,7 @@ export default function App() {
                       websites={websites}
                       onCreateUser={handleCreateUser}
                       onUpdateUser={handleUpdateUser}
+                      onDeleteUser={handleDeleteUser}
                     />
                   )}
 
@@ -396,7 +500,7 @@ export default function App() {
                   )}
 
                   {activeTab === 'backups' && (
-                    <BackupsView currentLang={currentLang} />
+                    <BackupsView currentLang={currentLang} onDataRestored={refreshData} />
                   )}
 
                   {activeTab === 'security' && (
@@ -404,11 +508,18 @@ export default function App() {
                   )}
 
                   {activeTab === 'seo' && (
-                    <SeoCenterView currentLang={currentLang} websites={websites} />
+                    <SeoCenterView
+                      currentLang={currentLang}
+                      websites={websites}
+                      onWebsiteUpdated={refreshData}
+                    />
                   )}
 
                   {activeTab === 'settings' && (
-                    <SettingsView currentLang={currentLang} />
+                    <SettingsView
+                      currentLang={currentLang}
+                      onSettingsSaved={handleSettingsSaved}
+                    />
                   )}
                 </>
               )}

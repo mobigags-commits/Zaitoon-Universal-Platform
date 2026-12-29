@@ -1,6 +1,6 @@
 {
   "version": "1.0.0-enterprise",
-  "lastUpdated": "2026-12-26T08:34:01.702Z",
+  "lastUpdated": "2026-12-29T11:11:55.254Z",
   "websites": [
     {
       "id": "site_quran_academy",
@@ -42,7 +42,7 @@
         "revenue": 14450
       },
       "createdAt": "2026-01-15T09:00:00.000Z",
-      "updatedAt": "2026-11-07T22:56:28.562Z"
+      "updatedAt": "2026-12-29T11:11:55.230Z"
     },
     {
       "id": "site_musa_events",
@@ -763,6 +763,133 @@
   ],
   "auditLogs": [
     {
+      "id": "log_1798542715244_6b6b38",
+      "timestamp": "2026-12-29T11:11:55.244Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "SUBMISSION_DELETED",
+      "resource": "Submission:sub_1798542715230_nr4d",
+      "website_id": "site_quran_academy",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Deleted submission sub_1798542715230_nr4d (E2E CONTACT)"
+    },
+    {
+      "id": "log_1798542715238_5cc7de",
+      "timestamp": "2026-12-29T11:11:55.238Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "SUBMISSION_EDITED",
+      "resource": "Submission:sub_1798542715230_nr4d",
+      "website_id": "site_quran_academy",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Updated record details/notes for submission sub_1798542715230_nr4d."
+    },
+    {
+      "id": "log_1798542715231_31afbf",
+      "timestamp": "2026-12-29T11:11:55.231Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "FORM_SUBMITTED",
+      "resource": "Submission:sub_1798542715230_nr4d",
+      "website_id": "site_quran_academy",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "New form submission recorded for Shaheen Al Zaitoon Online Quran Academy [E2E CONTACT]"
+    },
+    {
+      "id": "log_1798542715225_1cf285",
+      "timestamp": "2026-12-29T11:11:55.225Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "USER_DELETED",
+      "resource": "User:usr_1798542715213",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Removed user e2e_temp@zaitoon.org from directory."
+    },
+    {
+      "id": "log_1798542715221_4bd4f9",
+      "timestamp": "2026-12-29T11:11:55.221Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "USER_UPDATED",
+      "resource": "User:usr_1798542715213",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Updated permissions for e2e_temp@zaitoon.org (role: website_admin, status: active, MFA: true)"
+    },
+    {
+      "id": "log_1798542715214_7cbf0e",
+      "timestamp": "2026-12-29T11:11:55.214Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "USER_CREATED",
+      "resource": "User:usr_1798542715213",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Created user Temp Admin (e2e_temp@zaitoon.org) with role website_admin"
+    },
+    {
+      "id": "log_1798542715205_0c9971",
+      "timestamp": "2026-12-29T11:11:55.205Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "ORDER_DELETED",
+      "resource": "Order:ord_1798542715176_cfaf",
+      "website_id": "site_quran_academy",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Deleted order ZTN-816790 (750 GBP)."
+    },
+    {
+      "id": "log_1798542715191_202f25",
+      "timestamp": "2026-12-29T11:11:55.191Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "ORDER_UPDATED",
+      "resource": "Order:ord_1798542715176_cfaf",
+      "website_id": "site_quran_academy",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "Updated ZTN-816790: payment=paid, fulfillment=confirmed."
+    },
+    {
+      "id": "log_1798542715176_94a65e",
+      "timestamp": "2026-12-29T11:11:55.176Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "ORDER_CREATED",
+      "resource": "Order:ord_1798542715176_cfaf",
+      "website_id": "site_quran_academy",
+      "ipAddress": "127.0.0.1",
+      "severity": "info",
+      "details": "New order/booking created: ZTN-816790 for 500 USD"
+    },
+    {
+      "id": "log_1798542715166_f1a910",
+      "timestamp": "2026-12-29T11:11:55.166Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "SYSTEM_SETTINGS_UPDATED",
+      "resource": "SystemSettings",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Updated platform settings (maintenanceMode=false, autoBackup=true/24h, rateLimit=600/min)."
+    },
+    {
+      "id": "log_1798542715160_83d075",
+      "timestamp": "2026-12-29T11:11:55.160Z",
+      "actorEmail": "mobigags@gmail.com",
+      "actorRole": "super_admin",
+      "action": "SYSTEM_SETTINGS_UPDATED",
+      "resource": "SystemSettings",
+      "ipAddress": "127.0.0.1",
+      "severity": "warn",
+      "details": "Updated platform settings (maintenanceMode=false, autoBackup=true/24h, rateLimit=600/min)."
+    },
+    {
       "id": "log_1798274041702_993976",
       "timestamp": "2026-12-26T08:34:01.702Z",
       "actorEmail": "mobigags@gmail.com",
@@ -1015,6 +1142,104 @@
   ],
   "syncOutbox": [
     {
+      "id": "sync_1798542715244_71023e",
+      "entityType": "submission",
+      "entityId": "sub_1798542715230_nr4d",
+      "website_id": "site_quran_academy",
+      "operation": "DELETE",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-29T11:11:55.245Z",
+      "payload": {
+        "id": "sub_1798542715230_nr4d"
+      }
+    },
+    {
+      "id": "sync_1798542715232_764962",
+      "entityType": "submission",
+      "entityId": "sub_1798542715230_nr4d",
+      "website_id": "site_quran_academy",
+      "operation": "INSERT",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-29T11:11:55.232Z",
+      "payload": {
+        "formKey": "e2e_contact",
+        "customerName": "E2E Sender",
+        "submittedAt": "2026-12-29T11:11:55.230Z"
+      }
+    },
+    {
+      "id": "sync_1798542715221_601572",
+      "entityType": "user",
+      "entityId": "usr_1798542715213",
+      "website_id": "*",
+      "operation": "UPDATE",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-29T11:11:55.221Z",
+      "payload": {
+        "role": "website_admin",
+        "status": "active"
+      }
+    },
+    {
+      "id": "sync_1798542715214_4778ca",
+      "entityType": "user",
+      "entityId": "usr_1798542715213",
+      "website_id": "*",
+      "operation": "INSERT",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-29T11:11:55.214Z",
+      "payload": {
+        "email": "e2e_temp@zaitoon.org",
+        "role": "website_admin"
+      }
+    },
+    {
+      "id": "sync_1798542715206_03c32e",
+      "entityType": "order",
+      "entityId": "ord_1798542715176_cfaf",
+      "website_id": "site_quran_academy",
+      "operation": "DELETE",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-29T11:11:55.206Z",
+      "payload": {
+        "id": "ord_1798542715176_cfaf"
+      }
+    },
+    {
+      "id": "sync_1798542715192_bf9f51",
+      "entityType": "order",
+      "entityId": "ord_1798542715176_cfaf",
+      "website_id": "site_quran_academy",
+      "operation": "UPDATE",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-29T11:11:55.192Z",
+      "payload": {
+        "paymentStatus": "paid",
+        "fulfillmentStatus": "confirmed"
+      }
+    },
+    {
+      "id": "sync_1798542715177_c9f7fd",
+      "entityType": "order",
+      "entityId": "ord_1798542715176_cfaf",
+      "website_id": "site_quran_academy",
+      "operation": "INSERT",
+      "status": "queued",
+      "retryCount": 0,
+      "lastAttempt": "2026-12-29T11:11:55.177Z",
+      "payload": {
+        "referenceCode": "ZTN-816790",
+        "amount": 500,
+        "paymentStatus": "pending"
+      }
+    },
+    {
       "id": "sync_1798274041652_c5abac",
       "entityType": "user",
       "entityId": "usr_1798274041646",
@@ -1116,6 +1341,28 @@
   ],
   "backups": [
     {
+      "id": "bk_1798542540617_ab037d",
+      "backupType": "automated_daily",
+      "fileName": "zaitoon_automated_daily_2026-12-29T11-09-00-613Z_ab037d.json",
+      "sizeBytes": 44350,
+      "status": "completed",
+      "checksum": "sha256:ffaa5b8b72278077a5988c2d85d52460cb75590935e4fead8d563be7ebdf579e",
+      "storageLocation": "local:/data/backups/zaitoon_automated_daily_2026-12-29T11-09-00-613Z_ab037d.json",
+      "verified": true,
+      "storedOnDisk": true,
+      "note": "Initial verified full-platform backup archive stored on disk.",
+      "createdBy": "system-bootstrap",
+      "tableCounts": {
+        "websites": 11,
+        "users": 4,
+        "submissions": 6,
+        "orders": 3,
+        "auditLogs": 22,
+        "syncOutbox": 7
+      },
+      "createdAt": "2026-12-29T11:09:00.613Z"
+    },
+    {
       "id": "bk_1798274005978_65567c",
       "backupType": "automated_daily",
       "fileName": "zaitoon_automated_daily_2026-12-26T08-33-25-977Z_65567c.json",
@@ -1162,6 +1409,15 @@
   ],
   "notifications": [
     {
+      "id": "notif_1798542715231_3debaf",
+      "read": false,
+      "createdAt": "2026-12-29T11:11:55.231Z",
+      "title": "New Submission • Shaheen Al Zaitoon Online Quran Academy",
+      "message": "E2E Sender submitted \"E2E CONTACT\".",
+      "severity": "info",
+      "website_id": "site_quran_academy"
+    },
+    {
       "id": "notif_1798274016662_f35e99",
       "read": false,
       "createdAt": "2026-12-26T08:33:36.662Z",
@@ -1194,7 +1450,7 @@
     "backupRetentionCount": 15,
     "webhookRetries": 3,
     "notificationsEnabled": true,
-    "updatedAt": "2026-12-26T08:34:01.665Z",
-    "lastAutoBackupAt": "2026-12-26T08:33:25.977Z"
+    "updatedAt": "2026-12-29T11:11:55.166Z",
+    "lastAutoBackupAt": "2026-12-29T11:09:00.613Z"
   }
 }

@@ -158,6 +158,7 @@ const API_ENDPOINTS_SPEC: EndpointSpec[] = [
 
   // Notifications, SDK & SEO
   { group: 'Notifications & SEO', method: 'GET', path: '/notifications', description: 'Fetch notifications list & unread count', auth: 'Admin' },
+  { group: 'Notifications & SEO', method: 'POST', path: '/notifications', description: 'Create & persist a new system notification alert', auth: 'Admin' },
   { group: 'Notifications & SEO', method: 'POST', path: '/notifications/read-all', description: 'Mark all notifications as read', auth: 'Admin' },
   { group: 'Notifications & SEO', method: 'POST', path: '/notifications/:id/read', description: 'Mark single notification as read', auth: 'Admin' },
   { group: 'Notifications & SEO', method: 'DELETE', path: '/notifications/:id', description: 'Delete notification alert', auth: 'Admin' },
@@ -379,6 +380,9 @@ apiRouter.get('/health', (req: Request, res: Response) => {
     totalWebsitesRegistered: db.websites.length,
     activeWebsitesCount: db.websites.filter((w) => w.status === 'active').length,
     unreadNotifications: (db.notifications || []).filter((n) => !n.read).length,
+    httpsBaseUrl: resolveHttpsBaseUrl(req),
+    apiEndpointsCount: API_ENDPOINTS_SPEC.length,
+    corsPolicy: (db.systemSettings?.corsAllowedOrigins || ['*']).includes('*') ? 'allow_all' : 'restricted',
   });
 });
 
@@ -651,9 +655,23 @@ apiRouter.put('/websites/:id', (req: Request, res: Response) => {
   }
 
   const site = db.websites[siteIndex];
-  const { name, domain, description, status, settings, webhookUrl, integrationStatus, auditNote, category } = req.body;
+  const { name, url, domain, description, status, settings, webhookUrl, integrationStatus, auditNote, category } = req.body;
 
   if (name !== undefined && String(name).trim()) site.name = String(name).trim();
+  if (url !== undefined && String(url).trim()) {
+    const urlCheck = validateExternalHttpUrl(String(url).trim());
+    if (!urlCheck.ok || !urlCheck.url) {
+      return res.status(400).json({ error: urlCheck.error || 'Please provide a valid http/https website URL.' });
+    }
+    const normalizedNext = urlCheck.url.toString().replace(/\/$/, '').toLowerCase();
+    const conflict = db.websites.some(
+      (w) => w.id !== site.id && w.url.replace(/\/$/, '').toLowerCase() === normalizedNext
+    );
+    if (conflict) {
+      return res.status(409).json({ error: 'Another registered website already uses this URL.' });
+    }
+    site.url = urlCheck.url.toString().trim();
+  }
   if (domain !== undefined) site.domain = domain ? String(domain).trim() : undefined;
   if (description !== undefined) site.description = String(description);
   if (category && ['education', 'events', 'marketplace', 'transport', 'testing_service', 'matrimonial', 'higher_education', 'ecommerce', 'real_estate', 'custom'].includes(category)) {
@@ -1230,11 +1248,23 @@ apiRouter.put('/orders/:id', (req: Request, res: Response) => {
   const order = db.orders.find((o) => o.id === req.params.id);
   if (!order) return res.status(404).json({ error: 'Order not found' });
 
-  const { title, amount, paymentStatus, fulfillmentStatus, details, customerName, customerEmail, customerPhone } = req.body;
+  const { title, type, currency, amount, paymentStatus, fulfillmentStatus, details, customerName, customerEmail, customerPhone } = req.body;
   const prevPaid = order.paymentStatus === 'paid' || order.paymentStatus === 'advance_paid';
   const prevAmount = order.amount;
 
+  const allowedTypes: OrderBookingRecord['type'][] = [
+    'ecommerce_order',
+    'event_booking',
+    'course_admission',
+    'escrow_milestone',
+    'test_registration',
+    'matrimonial_plan',
+    'property_inquiry',
+  ];
+
   if (title !== undefined && String(title).trim()) order.title = String(title).trim();
+  if (type && allowedTypes.includes(type)) order.type = type;
+  if (currency && String(currency).trim()) order.currency = String(currency).trim().toUpperCase().slice(0, 6);
   if (customerName !== undefined && String(customerName).trim()) order.customerName = String(customerName).trim();
   if (customerEmail !== undefined) order.customerEmail = String(customerEmail).trim();
   if (customerPhone !== undefined) order.customerPhone = customerPhone ? String(customerPhone).trim() : undefined;
@@ -1987,7 +2017,23 @@ apiRouter.put('/settings', (req: Request, res: Response) => {
   if (body.retentionDays !== undefined) s.retentionDays = Math.max(7, Math.min(3650, Math.round(Number(body.retentionDays) || 90)));
   if (body.rateLimitPerMinute !== undefined) s.rateLimitPerMinute = Math.max(60, Math.min(10000, Math.round(Number(body.rateLimitPerMinute) || 600)));
   if (body.webhookRetries !== undefined) s.webhookRetries = Math.max(0, Math.min(10, Math.round(Number(body.webhookRetries) || 3)));
-  if (Array.isArray(body.corsAllowedOrigins)) s.corsAllowedOrigins = body.corsAllowedOrigins.map(String).filter(Boolean);
+  if (Array.isArray(body.corsAllowedOrigins)) {
+    const cleaned = body.corsAllowedOrigins
+      .map((o: any) => String(o).trim())
+      .filter(Boolean);
+    for (const origin of cleaned) {
+      if (origin === '*') continue;
+      try {
+        const parsed = new URL(origin);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return res.status(400).json({ error: `Invalid CORS origin protocol: ${origin}` });
+        }
+      } catch {
+        return res.status(400).json({ error: `Invalid CORS origin URL: ${origin}` });
+      }
+    }
+    s.corsAllowedOrigins = cleaned.length > 0 ? cleaned : ['*'];
+  }
   if (typeof body.maintenanceMode === 'boolean') s.maintenanceMode = body.maintenanceMode;
   if (typeof body.autoBackupEnabled === 'boolean') s.autoBackupEnabled = body.autoBackupEnabled;
   if (body.backupIntervalHours !== undefined) s.backupIntervalHours = Math.max(1, Math.min(168, Math.round(Number(body.backupIntervalHours) || 24)));
@@ -2020,6 +2066,21 @@ apiRouter.get('/notifications', (req: Request, res: Response) => {
     unreadCount: list.filter((n) => !n.read).length,
     notifications: list.slice(0, 50),
   });
+});
+
+apiRouter.post('/notifications', (req: Request, res: Response) => {
+  const { title, message, severity = 'info', website_id } = req.body || {};
+  if (!title || !String(title).trim() || !message || !String(message).trim()) {
+    return res.status(400).json({ error: 'Notification title and message are required.' });
+  }
+  const safeSeverity = ['info', 'warn', 'error', 'success'].includes(severity) ? severity : 'info';
+  const notif = addNotification({
+    title: String(title).trim().slice(0, 120),
+    message: String(message).trim().slice(0, 500),
+    severity: safeSeverity,
+    website_id: website_id ? String(website_id).trim() : undefined,
+  });
+  res.status(201).json({ success: true, notification: notif });
 });
 
 apiRouter.post('/notifications/read-all', (req: Request, res: Response) => {

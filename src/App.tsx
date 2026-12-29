@@ -23,7 +23,13 @@ import { AlertTriangle, RotateCw, Loader2 } from 'lucide-react';
 export default function App() {
   const [currentLang, setCurrentLang] = useState<Language>('en');
   const [activeTab, setActiveTab] = useState<string>('dashboard');
-  const [selectedWebsiteId, setSelectedWebsiteId] = useState<string>('all');
+  const [selectedWebsiteId, setSelectedWebsiteId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('zaitoon_selected_website_id') || 'all';
+    } catch {
+      return 'all';
+    }
+  });
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isPinging, setIsPinging] = useState(false);
@@ -34,11 +40,14 @@ export default function App() {
   const [orders, setOrders] = useState<OrderBooking[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
+  const [healthInfo, setHealthInfo] = useState<any | null>(null);
+  const [defaultCurrency, setDefaultCurrency] = useState<string>('PKR');
   const [recentActivity, setRecentActivity] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settingsHydratedRef = useRef(false);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     if (toastTimerRef.current) {
@@ -61,16 +70,37 @@ export default function App() {
     document.documentElement.lang = currentLang;
   }, [currentLang]);
 
+  // Persist selected website filter preference locally
+  useEffect(() => {
+    try {
+      localStorage.setItem('zaitoon_selected_website_id', selectedWebsiteId);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [selectedWebsiteId]);
+
+  // Persist language change to central backend settings
+  const handleLanguageChange = async (lang: Language) => {
+    setCurrentLang(lang);
+    try {
+      await api.updateSettings({ defaultLanguage: lang });
+    } catch {
+      // UI remains switched even if background sync fails temporarily
+    }
+  };
+
   // Load all initial data from Zaitoon Core API
   const refreshData = async () => {
     try {
       setLoadError(null);
-      const [dashData, sitesData, subsData, ordersData, usersData] = await Promise.all([
+      const [dashData, sitesData, subsData, ordersData, usersData, healthData, settingsData] = await Promise.all([
         api.getDashboard(),
         api.getWebsites(),
         api.getSubmissions({ limit: 200 }),
         api.getOrders(),
         api.getUsers(),
+        api.getHealth().catch(() => null),
+        api.getSettings().catch(() => null),
       ]);
 
       setMetrics(dashData.metrics);
@@ -79,6 +109,23 @@ export default function App() {
       setSubmissions(subsData.submissions);
       setOrders(ordersData.orders);
       setUsers(usersData.users);
+      if (healthData) setHealthInfo(healthData);
+      if (settingsData?.settings) {
+        setDefaultCurrency(settingsData.settings.defaultCurrency || 'PKR');
+        if (!settingsHydratedRef.current) {
+          settingsHydratedRef.current = true;
+          const savedLang = settingsData.settings.defaultLanguage;
+          if (savedLang === 'en' || savedLang === 'ur' || savedLang === 'ar') {
+            setCurrentLang(savedLang);
+          }
+        }
+      }
+      if (
+        selectedWebsiteId !== 'all' &&
+        !sitesData.websites.some((w) => w.id === selectedWebsiteId)
+      ) {
+        setSelectedWebsiteId('all');
+      }
     } catch (err: any) {
       const msg = err?.message || 'Unable to connect to Zaitoon Core API.';
       setLoadError(msg);
@@ -326,7 +373,13 @@ export default function App() {
     }
   };
 
-  const handleSettingsSaved = (_settings: SystemSettings) => {
+  const handleSettingsSaved = (savedSettings: SystemSettings) => {
+    if (savedSettings.defaultLanguage === 'en' || savedSettings.defaultLanguage === 'ur' || savedSettings.defaultLanguage === 'ar') {
+      setCurrentLang(savedSettings.defaultLanguage);
+    }
+    if (savedSettings.defaultCurrency) {
+      setDefaultCurrency(savedSettings.defaultCurrency);
+    }
     showToast('Platform settings saved permanently.');
     refreshData();
   };
@@ -355,7 +408,7 @@ export default function App() {
         {/* Top Header */}
         <Header
           currentLang={currentLang}
-          onLanguageChange={setCurrentLang}
+          onLanguageChange={handleLanguageChange}
           websites={websites}
           selectedWebsiteId={selectedWebsiteId}
           onSelectWebsite={setSelectedWebsiteId}
@@ -414,6 +467,7 @@ export default function App() {
                     <DashboardView
                       currentLang={currentLang}
                       metrics={metrics}
+                      healthInfo={healthInfo}
                       websites={websites}
                       submissions={submissions}
                       recentActivity={recentActivity}
@@ -466,6 +520,7 @@ export default function App() {
                       orders={orders}
                       websites={websites}
                       selectedWebsiteId={selectedWebsiteId}
+                      defaultCurrency={defaultCurrency}
                       onCreateOrder={handleCreateOrder}
                       onUpdateOrder={handleUpdateOrder}
                       onDeleteOrder={handleDeleteOrder}

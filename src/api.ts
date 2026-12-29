@@ -71,6 +71,9 @@ export const api = {
       totalWebsitesRegistered: number;
       activeWebsitesCount: number;
       unreadNotifications?: number;
+      httpsBaseUrl?: string;
+      apiEndpointsCount?: number;
+      corsPolicy?: 'allow_all' | 'restricted';
     }>('/health'),
 
   pingAllWebsites: () =>
@@ -292,6 +295,11 @@ export const api = {
   // Notifications
   getNotifications: () =>
     request<{ unreadCount: number; notifications: NotificationItem[] }>('/notifications'),
+  createNotification: (data: { title: string; message: string; severity?: NotificationItem['severity']; website_id?: string }) =>
+    request<{ success: boolean; notification: NotificationItem }>('/notifications', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   markNotificationRead: (id: string) =>
     request<{ success: boolean; notification: NotificationItem }>(`/notifications/${id}/read`, { method: 'POST' }),
   markAllNotificationsRead: () =>

@@ -23,6 +23,7 @@ import { Website, FormSubmission, DashboardMetrics, AuditLog } from '../types.js
 interface DashboardViewProps {
   currentLang: Language;
   metrics: DashboardMetrics | null;
+  healthInfo?: any | null;
   websites: Website[];
   submissions: FormSubmission[];
   recentActivity: AuditLog[];
@@ -37,6 +38,7 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   currentLang,
   metrics,
+  healthInfo,
   websites,
   submissions,
   recentActivity,
@@ -396,54 +398,107 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="space-y-3">
-            <div className="p-3 rounded-xl bg-[#1E2E21] border border-[#2D4532] flex items-center justify-between text-xs">
-              <div>
-                <div className="font-bold text-white">Google Cloud SQL (PostgreSQL)</div>
-                <div className="text-[11px] text-neutral-400">Authoritative Business Store & RLS</div>
-              </div>
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
-                ACTIVE
-              </span>
-            </div>
+            {(() => {
+              const dbBytes = healthInfo?.services?.cloudSqlPostgres?.storageBytes ?? metrics?.databaseStorageBytes ?? 0;
+              const pendingSync = healthInfo?.services?.cloudFirestore?.queuePending ?? metrics?.syncQueuePending ?? 0;
+              const apiHealthy = healthInfo ? healthInfo.status !== 'error' : true;
+              const isMaintenance = healthInfo?.status === 'maintenance';
+              const backupsOnDisk = healthInfo?.services?.backupEngine?.diskBackupCount ?? metrics?.backupsCount ?? 0;
+              const endpointsCount = healthInfo?.apiEndpointsCount;
+              const usersCount = healthInfo?.services?.firebaseAuth?.usersCount ?? metrics?.totalUsers ?? 0;
+              const httpsBase = healthInfo?.httpsBaseUrl || (typeof window !== 'undefined' ? window.location.origin : '');
+              return (
+                <>
+                  <div className="p-3 rounded-xl bg-[#1E2E21] border border-[#2D4532] flex items-center justify-between text-xs">
+                    <div>
+                      <div className="font-bold text-white">Central Atomic Store</div>
+                      <div className="text-[11px] text-neutral-400">
+                        {(dbBytes / 1024).toFixed(1)} KB • {backupsOnDisk} Disk Backup(s)
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
+                      CONNECTED
+                    </span>
+                  </div>
 
-            <div className="p-3 rounded-xl bg-[#1E2E21] border border-[#2D4532] flex items-center justify-between text-xs">
-              <div>
-                <div className="font-bold text-white">Google Cloud Run (Core API)</div>
-                <div className="text-[11px] text-neutral-400">Auto-scaling REST API v1</div>
-              </div>
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
-                HEALTHY
-              </span>
-            </div>
+                  <div className="p-3 rounded-xl bg-[#1E2E21] border border-[#2D4532] flex items-center justify-between text-xs">
+                    <div>
+                      <div className="font-bold text-white">Zaitoon Core HTTPS API</div>
+                      <div className="text-[11px] text-neutral-400">
+                        {endpointsCount ? `${endpointsCount} Endpoints • ` : ''}
+                        {healthInfo?.corsPolicy === 'restricted' ? 'CORS Restricted' : 'REST API v1'}
+                      </div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${isMaintenance ? 'bg-amber-500/20 text-amber-300' : apiHealthy ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-300'}`}>
+                      {isMaintenance ? 'MAINTENANCE' : apiHealthy ? 'HEALTHY' : 'DEGRADED'}
+                    </span>
+                  </div>
 
-            <div className="p-3 rounded-xl bg-[#1E2E21] border border-[#2D4532] flex items-center justify-between text-xs">
-              <div>
-                <div className="font-bold text-white">Cloud Firestore Projections</div>
-                <div className="text-[11px] text-neutral-400">Real-time Outbox Sync Engine</div>
-              </div>
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">
-                SYNCED
-              </span>
-            </div>
+                  <div className="p-3 rounded-xl bg-[#1E2E21] border border-[#2D4532] flex items-center justify-between text-xs">
+                    <div>
+                      <div className="font-bold text-white">Real-Time Sync Outbox</div>
+                      <div className="text-[11px] text-neutral-400">
+                        {pendingSync === 0 ? 'All events reconciled' : `${pendingSync} event(s) queued`}
+                      </div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${pendingSync === 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-300'}`}>
+                      {pendingSync === 0 ? 'SYNCED' : `${pendingSync} PENDING`}
+                    </span>
+                  </div>
 
-            <div className="p-3 rounded-xl bg-[#1E2E21] border border-[#2D4532] flex items-center justify-between text-xs">
-              <div>
-                <div className="font-bold text-white">Firebase Authentication</div>
-                <div className="text-[11px] text-neutral-400">Multi-Factor & RBAC Claims</div>
-              </div>
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
-                SECURED
-              </span>
-            </div>
+                  <div className="p-3 rounded-xl bg-[#1E2E21] border border-[#2D4532] flex items-center justify-between text-xs">
+                    <div>
+                      <div className="font-bold text-white">Identity & Backup Shield</div>
+                      <div className="text-[11px] text-neutral-400">
+                        {usersCount} User(s) • Auto-backup {healthInfo?.services?.backupEngine?.status || 'active'}
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
+                      SECURED
+                    </span>
+                  </div>
+
+                  <div className="pt-1 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                      Direct HTTPS API & Links
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <a href={`${httpsBase}/api/v1`} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-[#121C14] border border-[#2A3E2D] hover:border-[#D4AF37]/60 text-[11px] font-semibold text-[#D4AF37]">
+                        API Root
+                      </a>
+                      <a href={`${httpsBase}/api/v1/endpoints`} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-[#121C14] border border-[#2A3E2D] hover:border-[#D4AF37]/60 text-[11px] font-semibold text-emerald-300">
+                        Endpoints ({endpointsCount || 'All'})
+                      </a>
+                      <a href={`${httpsBase}/api/v1/links`} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-[#121C14] border border-[#2A3E2D] hover:border-[#D4AF37]/60 text-[11px] font-semibold text-cyan-300">
+                        All Links
+                      </a>
+                      <a href={`${httpsBase}/api/v1/openapi.json`} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded-lg bg-[#121C14] border border-[#2A3E2D] hover:border-[#D4AF37]/60 text-[11px] font-semibold text-neutral-200">
+                        OpenAPI 3.1
+                      </a>
+                      <a href={`${httpsBase}/api/v1/database/export?format=sql`} className="px-2.5 py-1 rounded-lg bg-[#121C14] border border-[#2A3E2D] hover:border-[#D4AF37]/60 text-[11px] font-semibold text-amber-300">
+                        SQL Dump
+                      </a>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
-          <div className="pt-2">
+          <div className="pt-2 flex gap-2">
             <button
               onClick={() => onSelectTab('sync')}
-              className="w-full py-2 px-3 rounded-xl bg-[#263B2A] hover:bg-[#314C36] text-[#D4AF37] font-semibold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              className="flex-1 py-2 px-3 rounded-xl bg-[#263B2A] hover:bg-[#314C36] text-[#D4AF37] font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>Inspect Sync Outbox Queue</span>
+              <span>Sync Outbox</span>
+            </button>
+            <button
+              onClick={() => onSelectTab('integrations')}
+              className="py-2 px-3 rounded-xl bg-[#263B2A] hover:bg-[#314C36] text-emerald-300 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>APIs Hub</span>
             </button>
           </div>
         </div>

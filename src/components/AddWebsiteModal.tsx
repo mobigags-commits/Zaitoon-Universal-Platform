@@ -146,7 +146,7 @@ export const AddWebsiteModal: React.FC<AddWebsiteModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-neutral-300 font-semibold mb-1">
-                  Vercel Live URL *
+                  Live HTTPS URL *
                 </label>
                 <input
                   type="url"

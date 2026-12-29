@@ -23,6 +23,7 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang, onSettingsSaved }) => {
   const t = translations[currentLang];
   const [settings, setSettings] = useState<SystemSettings | null>(null);
+  const [corsText, setCorsText] = useState<string>('*');
   const [storageBytes, setStorageBytes] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -35,6 +36,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang, onSetti
       .getSettings()
       .then((res) => {
         setSettings(res.settings);
+        setCorsText((res.settings.corsAllowedOrigins || ['*']).join('\n'));
         setStorageBytes(res.storage?.databaseBytes || 0);
       })
       .catch((err: any) => setErrorMsg(err.message || 'Failed to load settings.'))
@@ -48,8 +50,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang, onSetti
     setStatusMsg(null);
     setErrorMsg(null);
     try {
-      const res = await api.updateSettings(settings);
+      const parsedOrigins = corsText
+        .split(/[\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const payload = {
+        ...settings,
+        corsAllowedOrigins: parsedOrigins.length > 0 ? parsedOrigins : ['*'],
+      };
+      const res = await api.updateSettings(payload);
       setSettings(res.settings);
+      setCorsText((res.settings.corsAllowedOrigins || ['*']).join('\n'));
       setStatusMsg('Platform settings saved and persisted to central database.');
       if (onSettingsSaved) onSettingsSaved(res.settings);
     } catch (err: any) {
@@ -212,6 +223,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang, onSetti
               </div>
             </div>
 
+            <div>
+              <label className="block text-neutral-300 font-semibold mb-1">
+                Allowed CORS Origins (one per line or comma-separated; use <code className="text-[#D4AF37]">*</code> for all)
+              </label>
+              <textarea
+                rows={2}
+                value={corsText}
+                onChange={(e) => setCorsText(e.target.value)}
+                placeholder="https://my-site.vercel.app"
+                className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white font-mono text-[11px]"
+              />
+            </div>
+
             <div className="flex flex-wrap items-center gap-6 pt-2">
               <label className="flex items-center gap-2 text-neutral-200 cursor-pointer">
                 <input
@@ -347,6 +371,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ currentLang, onSetti
             <li><strong>Deployments</strong> ٹیب میں جا کر <strong>Redeploy</strong> دبائیں۔</li>
             <li><strong>Settings → Domains</strong> میں ڈومین کو <strong>main</strong> برانچ کے ساتھ لنک کریں۔</li>
           </ol>
+        </div>
+      </div>
+
+      {/* Direct HTTPS Discovery Links */}
+      <div className="bg-[#18261A] border border-[#2A3E2D] p-5 rounded-2xl text-xs space-y-3">
+        <div className="font-bold text-white flex items-center gap-2">
+          <Cloud className="w-4 h-4 text-[#D4AF37]" />
+          Live HTTPS APIs & Platform Links
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a href="/api/v1" target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#121C14] border border-[#2A3E2D] hover:border-[#D4AF37]/60 text-[#D4AF37] font-semibold">
+            API Root (/api/v1)
+          </a>
+          <a href="/api/v1/endpoints" target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#121C14] border border-[#2A3E2D] hover:border-[#D4AF37]/60 text-emerald-300 font-semibold">
+            Endpoints Catalog
+          </a>
+          <a href="/api/v1/links" target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#121C14] border border-[#2A3E2D] hover:border-[#D4AF37]/60 text-cyan-300 font-semibold">
+            All Website Links
+          </a>
+          <a href="/api/v1/openapi.json" target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-[#121C14] border border-[#2A3E2D] hover:border-[#D4AF37]/60 text-neutral-200 font-semibold">
+            OpenAPI 3.1.0 Spec
+          </a>
         </div>
       </div>
 

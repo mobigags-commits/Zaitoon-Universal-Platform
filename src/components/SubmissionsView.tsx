@@ -52,6 +52,9 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
   const [inspectSubmission, setInspectSubmission] = useState<FormSubmission | null>(null);
+  const [editCustomerName, setEditCustomerName] = useState<string>('');
+  const [editCustomerEmail, setEditCustomerEmail] = useState<string>('');
+  const [editCustomerPhone, setEditCustomerPhone] = useState<string>('');
   const [editNotes, setEditNotes] = useState<string>('');
   const [isSavingNotes, setIsSavingNotes] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -387,6 +390,9 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             onClick={() => {
+                              setEditCustomerName(sub.customerName || '');
+                              setEditCustomerEmail(sub.customerEmail || '');
+                              setEditCustomerPhone(sub.customerPhone || '');
                               setEditNotes(sub.notes || '');
                               setInspectSubmission(sub);
                             }}
@@ -445,33 +451,60 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
               </button>
             </div>
 
-            {/* Customer Details */}
+            {/* Customer Details (Editable when update handler is provided) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#121C14] border border-[#243526] p-3 rounded-xl text-xs">
               <div>
-                <span className="text-[10px] text-neutral-400 uppercase block">Customer Name</span>
-                <span className="font-semibold text-white">{inspectSubmission.customerName || 'N/A'}</span>
+                <label className="text-[10px] text-neutral-400 uppercase block mb-1">Customer Name</label>
+                {onUpdateSubmission ? (
+                  <input
+                    type="text"
+                    value={editCustomerName}
+                    onChange={(e) => setEditCustomerName(e.target.value)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-lg px-2.5 py-1.5 text-white text-xs"
+                  />
+                ) : (
+                  <span className="font-semibold text-white">{inspectSubmission.customerName || 'N/A'}</span>
+                )}
               </div>
               <div>
-                <span className="text-[10px] text-neutral-400 uppercase block">Email Address</span>
-                <span className="font-semibold text-white truncate block">{inspectSubmission.customerEmail || 'N/A'}</span>
+                <label className="text-[10px] text-neutral-400 uppercase block mb-1">Email Address</label>
+                {onUpdateSubmission ? (
+                  <input
+                    type="email"
+                    value={editCustomerEmail}
+                    onChange={(e) => setEditCustomerEmail(e.target.value)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-lg px-2.5 py-1.5 text-white text-xs"
+                  />
+                ) : (
+                  <span className="font-semibold text-white truncate block">{inspectSubmission.customerEmail || 'N/A'}</span>
+                )}
               </div>
               <div>
-                <span className="text-[10px] text-neutral-400 uppercase block">Phone / Mobile</span>
-                <span className="font-semibold text-white">{inspectSubmission.customerPhone || 'N/A'}</span>
+                <label className="text-[10px] text-neutral-400 uppercase block mb-1">Phone / Mobile</label>
+                {onUpdateSubmission ? (
+                  <input
+                    type="text"
+                    value={editCustomerPhone}
+                    onChange={(e) => setEditCustomerPhone(e.target.value)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-lg px-2.5 py-1.5 text-white text-xs"
+                  />
+                ) : (
+                  <span className="font-semibold text-white">{inspectSubmission.customerPhone || 'N/A'}</span>
+                )}
               </div>
             </div>
 
             {/* JSON Payload viewer */}
             <div className="space-y-1.5">
               <span className="text-xs font-semibold text-neutral-300 block">
-                Structured Field Data (Stored in PostgreSQL JSONB column)
+                Structured Field Data (Stored in Central Atomic Store)
               </span>
               <pre className="bg-[#0E150F] border border-[#243526] p-3.5 rounded-xl text-[11px] font-mono text-emerald-300 overflow-x-auto">
                 {JSON.stringify(inspectSubmission.data, null, 2)}
               </pre>
             </div>
 
-            {/* Reviewer Notes Editor */}
+            {/* Reviewer Notes & Details Save */}
             {onUpdateSubmission && (
               <div className="space-y-1.5">
                 <span className="text-xs font-semibold text-neutral-300 block">
@@ -490,15 +523,21 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({
                     onClick={async () => {
                       setIsSavingNotes(true);
                       try {
-                        await onUpdateSubmission(inspectSubmission.id, { notes: editNotes });
-                        setInspectSubmission({ ...inspectSubmission, notes: editNotes });
+                        const patch = {
+                          customerName: editCustomerName.trim() || inspectSubmission.customerName,
+                          customerEmail: editCustomerEmail.trim() || undefined,
+                          customerPhone: editCustomerPhone.trim() || undefined,
+                          notes: editNotes,
+                        };
+                        await onUpdateSubmission(inspectSubmission.id, patch);
+                        setInspectSubmission({ ...inspectSubmission, ...patch });
                       } finally {
                         setIsSavingNotes(false);
                       }
                     }}
                     className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold text-xs cursor-pointer disabled:opacity-50 self-end sm:self-stretch"
                   >
-                    {isSavingNotes ? 'Saving...' : 'Save Notes'}
+                    {isSavingNotes ? 'Saving...' : 'Save Details'}
                   </button>
                 </div>
               </div>

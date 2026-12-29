@@ -340,7 +340,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
       {/* Website Settings Modal */}
       {inspectWebsite && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#18261A] border border-[#2D4532] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+          <div className="bg-[#18261A] border border-[#2D4532] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#2C412F]">
               <div className="flex items-center gap-2">
                 <Settings className="w-5 h-5 text-[#D4AF37]" />
@@ -391,23 +391,59 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
 
               <div>
                 <label className="block text-neutral-300 font-semibold mb-1">
-                  Status
+                  Live HTTPS URL
                 </label>
-                <select
-                  value={inspectWebsite.status}
+                <input
+                  type="url"
+                  value={inspectWebsite.url}
                   onChange={(e) =>
-                    setInspectWebsite({
-                      ...inspectWebsite,
-                      status: e.target.value as any,
-                    })
+                    setInspectWebsite({ ...inspectWebsite, url: e.target.value })
                   }
-                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white focus:outline-none"
-                >
-                  <option value="active">Active & Operational</option>
-                  <option value="disconnected">Disconnected / Pending Source</option>
-                  <option value="maintenance">Maintenance Mode</option>
-                  <option value="suspended">Suspended</option>
-                </select>
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white font-mono text-[11px] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={inspectWebsite.category}
+                    onChange={(e) =>
+                      setInspectWebsite({
+                        ...inspectWebsite,
+                        category: e.target.value as WebsiteCategory,
+                      })
+                    }
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white focus:outline-none"
+                  >
+                    {categories.filter((c) => c.id !== 'all').map((c) => (
+                      <option key={c.id} value={c.id}>{c.label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">
+                    Status
+                  </label>
+                  <select
+                    value={inspectWebsite.status}
+                    onChange={(e) =>
+                      setInspectWebsite({
+                        ...inspectWebsite,
+                        status: e.target.value as any,
+                      })
+                    }
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white focus:outline-none"
+                  >
+                    <option value="active">Active & Operational</option>
+                    <option value="disconnected">Disconnected / Pending Source</option>
+                    <option value="maintenance">Maintenance Mode</option>
+                    <option value="suspended">Suspended</option>
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -496,6 +532,80 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   />
                   <span className="text-neutral-200">Require Manual Approval</span>
                 </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">
+                    Brand Theme Color
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={inspectWebsite.settings?.themeColor || '#2D3B2D'}
+                      onChange={(e) =>
+                        setInspectWebsite({
+                          ...inspectWebsite,
+                          settings: {
+                            ...inspectWebsite.settings,
+                            themeColor: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-8 h-8 rounded-lg border-0 bg-transparent cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={inspectWebsite.settings?.themeColor || '#2D3B2D'}
+                      onChange={(e) =>
+                        setInspectWebsite({
+                          ...inspectWebsite,
+                          settings: {
+                            ...inspectWebsite.settings,
+                            themeColor: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-1.5 text-white font-mono"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">
+                    Enabled Modules
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['form_persistence', 'analytics', 'audit_logs', 'orders_ledger', 'seo_engine'].map((mod) => {
+                      const currentMods = inspectWebsite.settings?.modulesEnabled || [];
+                      const active = currentMods.includes(mod);
+                      return (
+                        <button
+                          key={mod}
+                          type="button"
+                          onClick={() => {
+                            const nextMods = active
+                              ? currentMods.filter((m) => m !== mod)
+                              : [...currentMods, mod];
+                            setInspectWebsite({
+                              ...inspectWebsite,
+                              settings: {
+                                ...inspectWebsite.settings,
+                                modulesEnabled: nextMods,
+                              },
+                            });
+                          }}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-semibold border cursor-pointer ${
+                            active
+                              ? 'bg-[#D4AF37]/20 text-[#D4AF37] border-[#D4AF37]/50'
+                              : 'bg-[#121C14] text-neutral-400 border-[#243526]'
+                          }`}
+                        >
+                          {mod.replace(/_/g, ' ')}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               <div>

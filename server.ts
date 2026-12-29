@@ -31,7 +31,18 @@ async function startServer() {
   });
 
   app.use(cors({
-    origin: '*',
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      try {
+        const allowed = getDatabase().systemSettings?.corsAllowedOrigins || ['*'];
+        if (allowed.includes('*') || allowed.includes(origin)) return callback(null, true);
+        const isLocalOrPreview = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) || /\.run\.app$/i.test(new URL(origin).hostname);
+        if (isLocalOrPreview) return callback(null, true);
+        return callback(null, false);
+      } catch {
+        return callback(null, true);
+      }
+    },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Zaitoon-Website-Id'],
   }));

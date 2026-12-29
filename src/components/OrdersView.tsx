@@ -17,16 +17,20 @@ interface OrdersViewProps {
   orders: OrderBooking[];
   websites: Website[];
   selectedWebsiteId: string;
+  defaultCurrency?: string;
   onCreateOrder: (order: Partial<OrderBooking>) => Promise<void>;
   onUpdateOrder: (id: string, order: Partial<OrderBooking>) => Promise<void>;
   onDeleteOrder: (id: string) => Promise<void>;
 }
+
+const CURRENCIES = ['PKR', 'USD', 'GBP', 'AED', 'SAR'];
 
 export const OrdersView: React.FC<OrdersViewProps> = ({
   currentLang,
   orders,
   websites,
   selectedWebsiteId,
+  defaultCurrency = 'PKR',
   onCreateOrder,
   onUpdateOrder,
   onDeleteOrder,
@@ -37,8 +41,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const [search, setSearch] = useState<string>('');
   const [inspectOrder, setInspectOrder] = useState<OrderBooking | null>(null);
   const [pendingDeleteOrder, setPendingDeleteOrder] = useState<OrderBooking | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editType, setEditType] = useState<OrderBooking['type']>('ecommerce_order');
+  const [editCustomerName, setEditCustomerName] = useState('');
+  const [editCustomerEmail, setEditCustomerEmail] = useState('');
+  const [editCustomerPhone, setEditCustomerPhone] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+  const [editCurrency, setEditCurrency] = useState('PKR');
+  const [editNotes, setEditNotes] = useState('');
   const [editPaymentStatus, setEditPaymentStatus] = useState<OrderBooking['paymentStatus']>('paid');
   const [editFulfillmentStatus, setEditFulfillmentStatus] = useState<OrderBooking['fulfillmentStatus']>('confirmed');
+  const [editError, setEditError] = useState<string | null>(null);
   const [isUpdatingOrder, setIsUpdatingOrder] = useState(false);
 
   // Create order modal state
@@ -48,10 +61,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const [orderTitle, setOrderTitle] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
   const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState(defaultCurrency);
+  const [orderNotes, setOrderNotes] = useState('');
   const [paymentStatus, setPaymentStatus] = useState<OrderBooking['paymentStatus']>('paid');
   const [orderError, setOrderError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
+
+  useEffect(() => {
+    setCurrency(defaultCurrency);
+  }, [defaultCurrency]);
 
   useEffect(() => {
     setSiteFilter(selectedWebsiteId);
@@ -93,15 +113,20 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         title: orderTitle.trim(),
         customerName: customerName.trim() || 'Customer',
         customerEmail: customerEmail.trim() || 'customer@zaitoon.org',
+        customerPhone: customerPhone.trim() || undefined,
         amount: numericAmount,
-        currency: 'PKR',
+        currency,
         paymentStatus,
+        details: orderNotes.trim() ? { notes: orderNotes.trim() } : {},
       });
       setIsNewOrderOpen(false);
       setOrderTitle('');
       setCustomerName('');
       setCustomerEmail('');
+      setCustomerPhone('');
+      setOrderNotes('');
       setAmount('');
+      setCurrency(defaultCurrency);
     } catch (err: any) {
       setOrderError(err?.message || 'Failed to record order.');
     } finally {
@@ -278,8 +303,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                           <button
                             onClick={() => {
                               setInspectOrder(ord);
+                              setEditTitle(ord.title);
+                              setEditType(ord.type);
+                              setEditCustomerName(ord.customerName);
+                              setEditCustomerEmail(ord.customerEmail);
+                              setEditCustomerPhone(ord.customerPhone || '');
+                              setEditAmount(String(ord.amount));
+                              setEditCurrency(ord.currency || 'PKR');
+                              setEditNotes(String((ord.details && ord.details.notes) || ''));
                               setEditPaymentStatus(ord.paymentStatus);
                               setEditFulfillmentStatus(ord.fulfillmentStatus);
+                              setEditError(null);
                             }}
                             className="p-1.5 rounded-lg bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] transition-colors cursor-pointer"
                             title="Inspect & Edit Order"
@@ -304,34 +338,104 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         </div>
       </div>
 
-      {/* Inspect Order Modal */}
+      {/* Inspect & Full Edit Order Modal */}
       {inspectOrder && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#18261A] border border-[#2D4532] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 text-xs">
+          <div className="bg-[#18261A] border border-[#2D4532] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 text-xs max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#2C412F]">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <ShoppingBag className="w-5 h-5 text-[#D4AF37]" />
-                Transaction {inspectOrder.referenceCode}
+                Edit Transaction {inspectOrder.referenceCode}
               </h3>
-              <button onClick={() => setInspectOrder(null)} className="text-neutral-400 hover:text-white">✕</button>
+              <button onClick={() => setInspectOrder(null)} className="text-neutral-400 hover:text-white cursor-pointer">✕</button>
             </div>
+
+            {editError && (
+              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200">
+                {editError}
+              </div>
+            )}
 
             <div className="space-y-3">
               <div>
-                <span className="text-[10px] text-neutral-400 uppercase">Title</span>
-                <p className="font-bold text-white text-sm">{inspectOrder.title}</p>
+                <label className="text-[10px] text-neutral-400 uppercase block mb-1">Order / Booking Title *</label>
+                <input
+                  type="text"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
               </div>
 
-              <div className="grid grid-cols-2 gap-3 bg-[#121C14] p-3 rounded-xl">
-                <div>
-                  <span className="text-[10px] text-neutral-400 uppercase">Customer</span>
-                  <p className="text-white font-medium">{inspectOrder.customerName}</p>
-                  <p className="text-neutral-400 text-[10px]">{inspectOrder.customerEmail}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-1">
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">Record Type</label>
+                  <select
+                    value={editType}
+                    onChange={(e) => setEditType(e.target.value as OrderBooking['type'])}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-2.5 py-2 text-white"
+                  >
+                    <option value="ecommerce_order">E-Commerce</option>
+                    <option value="event_booking">Event Booking</option>
+                    <option value="course_admission">Course Admission</option>
+                    <option value="escrow_milestone">Escrow Milestone</option>
+                    <option value="test_registration">Test Registration</option>
+                    <option value="matrimonial_plan">Matrimonial Plan</option>
+                    <option value="property_inquiry">Property Deposit</option>
+                  </select>
                 </div>
                 <div>
-                  <span className="text-[10px] text-neutral-400 uppercase">Amount</span>
-                  <p className="text-[#D4AF37] font-bold text-base">{inspectOrder.currency} {inspectOrder.amount.toLocaleString()}</p>
-                  <span className="text-[10px] text-emerald-400 uppercase">{inspectOrder.paymentStatus}</span>
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">Amount *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={editAmount}
+                    onChange={(e) => setEditAmount(e.target.value)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">Currency</label>
+                  <select
+                    value={editCurrency}
+                    onChange={(e) => setEditCurrency(e.target.value)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-2.5 py-2 text-white"
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">Customer Name</label>
+                  <input
+                    type="text"
+                    value={editCustomerName}
+                    onChange={(e) => setEditCustomerName(e.target.value)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">Customer Email</label>
+                  <input
+                    type="email"
+                    value={editCustomerEmail}
+                    onChange={(e) => setEditCustomerEmail(e.target.value)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-neutral-400 uppercase block mb-1">Phone</label>
+                  <input
+                    type="text"
+                    value={editCustomerPhone}
+                    onChange={(e) => setEditCustomerPhone(e.target.value)}
+                    placeholder="+92 300..."
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  />
                 </div>
               </div>
 
@@ -367,10 +471,14 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               </div>
 
               <div>
-                <span className="text-[10px] text-neutral-400 uppercase mb-1 block">Transaction Details & Metadata</span>
-                <pre className="bg-[#0E150F] border border-[#243526] p-3 rounded-xl text-[11px] font-mono text-emerald-300 overflow-x-auto">
-                  {JSON.stringify(inspectOrder.details, null, 2)}
-                </pre>
+                <label className="text-[10px] text-neutral-400 uppercase block mb-1">Order Notes</label>
+                <textarea
+                  rows={2}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="Optional invoice, delivery, or booking notes..."
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
               </div>
             </div>
 
@@ -384,13 +492,29 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               <button
                 disabled={isUpdatingOrder}
                 onClick={async () => {
+                  const numAmt = Number(editAmount);
+                  if (!editTitle.trim() || !Number.isFinite(numAmt) || numAmt <= 0) {
+                    setEditError('Title and a positive amount are required.');
+                    return;
+                  }
+                  setEditError(null);
                   setIsUpdatingOrder(true);
                   try {
                     await onUpdateOrder(inspectOrder.id, {
+                      title: editTitle.trim(),
+                      type: editType,
+                      customerName: editCustomerName.trim() || 'Customer',
+                      customerEmail: editCustomerEmail.trim(),
+                      customerPhone: editCustomerPhone.trim() || undefined,
+                      amount: numAmt,
+                      currency: editCurrency,
                       paymentStatus: editPaymentStatus,
                       fulfillmentStatus: editFulfillmentStatus,
+                      details: { ...(inspectOrder.details || {}), notes: editNotes.trim() },
                     });
                     setInspectOrder(null);
+                  } catch (err: any) {
+                    setEditError(err?.message || 'Failed to save order updates.');
                   } finally {
                     setIsUpdatingOrder(false);
                   }
@@ -398,7 +522,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                 className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>{isUpdatingOrder ? 'Saving...' : 'Save Status'}</span>
+                <span>{isUpdatingOrder ? 'Saving...' : 'Save Changes'}</span>
               </button>
             </div>
           </div>
@@ -513,7 +637,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-neutral-300 font-semibold mb-1">Customer Name *</label>
                   <input
@@ -526,7 +650,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-neutral-300 font-semibold mb-1">Amount (PKR) *</label>
+                  <label className="block text-neutral-300 font-semibold mb-1">Amount *</label>
                   <input
                     type="number"
                     min="1"
@@ -537,15 +661,50 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
                   />
                 </div>
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Currency</label>
+                  <select
+                    value={currency}
+                    onChange={(e) => setCurrency(e.target.value)}
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Customer Email</label>
+                  <input
+                    type="email"
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    placeholder="customer@example.com"
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Customer Phone</label>
+                  <input
+                    type="text"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="+92 300 1234567"
+                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="block text-neutral-300 font-semibold mb-1">Customer Email</label>
-                <input
-                  type="email"
-                  value={customerEmail}
-                  onChange={(e) => setCustomerEmail(e.target.value)}
-                  placeholder="customer@example.com"
+                <label className="block text-neutral-300 font-semibold mb-1">Notes / Booking Details</label>
+                <textarea
+                  rows={2}
+                  value={orderNotes}
+                  onChange={(e) => setOrderNotes(e.target.value)}
+                  placeholder="Optional reference notes, venue, or delivery info..."
                   className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
                 />
               </div>

@@ -6,6 +6,8 @@ import {
   Globe,
   AlertCircle,
   Trash2,
+  Pencil,
+  Save,
 } from 'lucide-react';
 import { Language, translations } from '../i18n.js';
 import { User, Website } from '../types.js';
@@ -31,19 +33,38 @@ export const UsersView: React.FC<UsersViewProps> = ({
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
   const [role, setRole] = useState<User['role']>('website_admin');
-  const [assignedWebsite, setAssignedWebsite] = useState<string>(websites[0]?.id || '*');
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [assignedWebsites, setAssignedWebsites] = useState<string[]>(
+    websites[0]?.id ? [websites[0].id] : []
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingDeleteUser, setPendingDeleteUser] = useState<User | null>(null);
 
+  // Edit User Modal state
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editFullName, setEditFullName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editRole, setEditRole] = useState<User['role']>('website_admin');
+  const [editStatus, setEditStatus] = useState<User['status']>('active');
+  const [editMfa, setEditMfa] = useState(false);
+  const [editEmailVerified, setEditEmailVerified] = useState(true);
+  const [editAssignedSites, setEditAssignedSites] = useState<string[]>([]);
+  const [editUserError, setEditUserError] = useState<string | null>(null);
+  const [isSavingUser, setIsSavingUser] = useState(false);
+
   useEffect(() => {
-    if ((!assignedWebsite || assignedWebsite === '*') && websites.length > 0) {
-      setAssignedWebsite(websites[0].id);
+    if (assignedWebsites.length === 0 && websites.length > 0) {
+      setAssignedWebsites([websites[0].id]);
     }
   }, [websites]);
+
+  const toggleSiteInList = (list: string[], id: string) =>
+    list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,18 +79,73 @@ export const UsersView: React.FC<UsersViewProps> = ({
       await onCreateUser({
         email: email.trim(),
         fullName: fullName.trim(),
+        phone: phone.trim() || undefined,
         role,
-        assignedWebsites: role === 'super_admin' || role === 'auditor' ? ['*'] : [assignedWebsite || '*'],
+        mfaEnabled,
+        assignedWebsites:
+          role === 'super_admin' || role === 'auditor'
+            ? ['*']
+            : assignedWebsites.length > 0
+            ? assignedWebsites
+            : websites[0]?.id
+            ? [websites[0].id]
+            : ['*'],
       });
 
       setIsInviteOpen(false);
       setEmail('');
       setFullName('');
+      setPhone('');
+      setMfaEnabled(false);
       setRole('website_admin');
     } catch (err: any) {
       setFormError(err.message || 'Failed to provision user');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const openEditUser = (u: User) => {
+    setEditingUser(u);
+    setEditFullName(u.fullName);
+    setEditPhone(u.phone || '');
+    setEditRole(u.role);
+    setEditStatus(u.status);
+    setEditMfa(u.mfaEnabled);
+    setEditEmailVerified(u.emailVerified);
+    setEditAssignedSites(u.assignedWebsites.includes('*') ? [] : [...u.assignedWebsites]);
+    setEditUserError(null);
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    if (!editFullName.trim()) {
+      setEditUserError('Full name is required.');
+      return;
+    }
+    setEditUserError(null);
+    setIsSavingUser(true);
+    try {
+      await onUpdateUser(editingUser.id, {
+        fullName: editFullName.trim(),
+        phone: editPhone.trim() || undefined,
+        role: editRole,
+        status: editStatus,
+        mfaEnabled: editMfa,
+        emailVerified: editEmailVerified,
+        assignedWebsites:
+          editRole === 'super_admin' || editRole === 'auditor'
+            ? ['*']
+            : editAssignedSites.length > 0
+            ? editAssignedSites
+            : ['*'],
+      });
+      setEditingUser(null);
+    } catch (err: any) {
+      setEditUserError(err?.message || 'Failed to save user changes.');
+    } finally {
+      setIsSavingUser(false);
     }
   };
 
@@ -245,6 +321,15 @@ export const UsersView: React.FC<UsersViewProps> = ({
                         <button
                           type="button"
                           disabled={isBusy}
+                          onClick={() => openEditUser(u)}
+                          className="p-1.5 rounded bg-[#223625] hover:bg-[#2C4530] text-[#D4AF37] cursor-pointer disabled:opacity-50"
+                          title="Edit User Details & Scope"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
                           onClick={() => handleToggleStatus(u)}
                           className="px-2 py-1 rounded bg-[#223625] hover:bg-[#2C4530] text-neutral-200 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
                         >
@@ -327,22 +412,47 @@ export const UsersView: React.FC<UsersViewProps> = ({
                 </select>
               </div>
 
-              {role === 'website_admin' && (
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Phone (Optional)</label>
+                <input
+                  type="text"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+92 300 1234567"
+                  className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              {(role === 'website_admin' || role === 'moderator') && (
                 <div>
-                  <label className="block text-neutral-300 font-semibold mb-1">Assigned Website</label>
-                  <select
-                    value={assignedWebsite}
-                    onChange={(e) => setAssignedWebsite(e.target.value)}
-                    className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white"
-                  >
+                  <label className="block text-neutral-300 font-semibold mb-1">
+                    Assigned Websites ({assignedWebsites.length} selected)
+                  </label>
+                  <div className="max-h-36 overflow-y-auto bg-[#121C14] border border-[#243526] rounded-xl p-2 space-y-1">
                     {websites.map((w) => (
-                      <option key={w.id} value={w.id} className="bg-[#18261A]">
-                        {w.name}
-                      </option>
+                      <label key={w.id} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-[#1E2E21] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={assignedWebsites.includes(w.id)}
+                          onChange={() => setAssignedWebsites((prev) => toggleSiteInList(prev, w.id))}
+                          className="accent-[#D4AF37]"
+                        />
+                        <span className="text-neutral-200 truncate">{w.name}</span>
+                      </label>
                     ))}
-                  </select>
+                  </div>
                 </div>
               )}
+
+              <label className="flex items-center gap-2 text-neutral-200 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={mfaEnabled}
+                  onChange={(e) => setMfaEnabled(e.target.checked)}
+                  className="accent-[#D4AF37]"
+                />
+                <span>Require Multi-Factor Authentication (MFA)</span>
+              </label>
 
               <div className="flex justify-end gap-3 pt-3 border-t border-[#2C412F]">
                 <button
@@ -396,6 +506,103 @@ export const UsersView: React.FC<UsersViewProps> = ({
                 Delete User
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Edit User Modal */}
+      {editingUser && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#18261A] border border-[#2D4532] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 text-xs max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-[#2C412F]">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-[#D4AF37]" />
+                Edit User Profile & Permissions
+              </h3>
+              <button onClick={() => setEditingUser(null)} className="text-neutral-400 hover:text-white cursor-pointer">✕</button>
+            </div>
+
+            {editUserError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{editUserError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveEditUser} className="space-y-3">
+              <div>
+                <label className="block text-neutral-400 font-semibold mb-1">Email (Immutable)</label>
+                <input type="text" disabled value={editingUser.email} className="w-full bg-[#121C14] border border-[#243526] rounded-xl px-3 py-2 text-neutral-400 font-mono" />
+              </div>
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Full Name *</label>
+                <input type="text" required value={editFullName} onChange={(e) => setEditFullName(e.target.value)} className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white" />
+              </div>
+              <div>
+                <label className="block text-neutral-300 font-semibold mb-1">Phone</label>
+                <input type="text" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="+92 300 1234567" className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Role</label>
+                  <select value={editRole} onChange={(e) => setEditRole(e.target.value as User['role'])} className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white">
+                    <option value="super_admin">Super Admin</option>
+                    <option value="website_admin">Website Admin</option>
+                    <option value="moderator">Moderator</option>
+                    <option value="auditor">Auditor</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">Status</label>
+                  <select value={editStatus} onChange={(e) => setEditStatus(e.target.value as User['status'])} className="w-full bg-[#1E2E21] border border-[#2D4532] rounded-xl px-3 py-2 text-white">
+                    <option value="active">Active</option>
+                    <option value="suspended">Suspended</option>
+                    <option value="pending">Pending</option>
+                  </select>
+                </div>
+              </div>
+
+              {(editRole === 'website_admin' || editRole === 'moderator') && (
+                <div>
+                  <label className="block text-neutral-300 font-semibold mb-1">
+                    Assigned Websites ({editAssignedSites.length || 'All'} selected)
+                  </label>
+                  <div className="max-h-36 overflow-y-auto bg-[#121C14] border border-[#243526] rounded-xl p-2 space-y-1">
+                    {websites.map((w) => (
+                      <label key={w.id} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-[#1E2E21] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editAssignedSites.includes(w.id)}
+                          onChange={() => setEditAssignedSites((prev) => toggleSiteInList(prev, w.id))}
+                          className="accent-[#D4AF37]"
+                        />
+                        <span className="text-neutral-200 truncate">{w.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-4 pt-1">
+                <label className="flex items-center gap-2 text-neutral-200 cursor-pointer">
+                  <input type="checkbox" checked={editMfa} onChange={(e) => setEditMfa(e.target.checked)} className="accent-[#D4AF37]" />
+                  <span>MFA Enforced</span>
+                </label>
+                <label className="flex items-center gap-2 text-neutral-200 cursor-pointer">
+                  <input type="checkbox" checked={editEmailVerified} onChange={(e) => setEditEmailVerified(e.target.checked)} className="accent-[#D4AF37]" />
+                  <span>Email Verified</span>
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-[#2C412F]">
+                <button type="button" onClick={() => setEditingUser(null)} className="px-4 py-2 text-neutral-400 hover:text-white cursor-pointer">
+                  Cancel
+                </button>
+                <button type="submit" disabled={isSavingUser} className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-neutral-950 font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50">
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isSavingUser ? 'Saving...' : 'Save User'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
